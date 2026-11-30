@@ -1,28 +1,34 @@
-"use server";
-
 import { http, toErrorMessage } from "@/lib/utils/http";
+import type { ProposalViewEvent } from "../types";
+import { frappeBaseUrl } from "./client";
 
-const FRAPPE_BASE_URL = process.env.FRAPPE_CRM_URL || "https://erp.tendenciaevents.com";
+interface ClickResponse {
+  message?: { status?: string; message?: string };
+}
 
-/** Server action: records a public proposal-link view against the CRM deal. */
-export async function trackProposalClick(
-  dealId: string,
-  userAgent?: string
-): Promise<{ success: boolean }> {
-  if (!dealId) return { success: false };
+/**
+ * Credits a share-link view to the CRM deal: the deal the proposal was created
+ * from (`context.deal`), else the deal signed into the link. Frappe's
+ * `record_proposal_click` server script logs it and raises the deal's score.
+ *
+ * Runs on the server only. `token` is the shared CRM_API_TOKEN, so the Frappe
+ * script can refuse calls that don't come from ProposalOS.
+ */
+export async function recordProposalView(event: ProposalViewEvent): Promise<void> {
+  const deal = typeof event.context.deal === "string" && event.context.deal ? event.context.deal : event.linkRef;
+  if (!deal) return;
 
   try {
-    const now = new Date();
-    const timestamp = now.toISOString().replace("T", " ").substring(0, 19);
-
-    await http.post(
-      `${FRAPPE_BASE_URL}/api/method/record_proposal_click`,
-      { deal_id: dealId, timestamp, user_agent: userAgent || "" },
-      { headers: { "Content-Type": "application/json" } }
+    const { data } = await http.post<ClickResponse>(
+      `${frappeBaseUrl()}/api/method/record_proposal_click`,
+      { deal_id: deal, user_agent: event.userAgent ?? "", token: process.env.CRM_API_TOKEN ?? "" },
+      { headers: { "Content-Type": "application/json" }, timeout: 10_000 }
     );
-    return { success: true };
+    // Frappe answers 200 even when the script failed; the status is in the body.
+    if (data.message?.status !== "success") {
+      console.error(`CRM view tracking refused for ${deal}:`, data.message?.message ?? "no status");
+    }
   } catch (error) {
-    console.error("Failed to register proposal click:", toErrorMessage(error, "unknown error"));
-    return { success: false };
+    console.error(`CRM view tracking failed for ${deal}:`, toErrorMessage(error, "unknown error"));
   }
 }

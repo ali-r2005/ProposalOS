@@ -20,7 +20,7 @@ export interface IntegrationStatus {
   missingEnv?: string[];
 }
 
-export interface Integration {
+export interface Integration extends ProposalViewHooks {
   id: string;
   name: string;
   description: string;
@@ -28,4 +28,19 @@ export interface Integration {
   env: string[];
   /** Pings the remote app with the configured credentials. Never throws. */
   check(): Promise<IntegrationStatus>;
+}
+
+/** A public share link was opened by someone outside the team. */
+export interface ProposalViewEvent {
+  proposalId: string;
+  /** The proposal's saved context (an integration reads its own keys). */
+  context: Record<string, unknown>;
+  /** CRM reference carried by the link itself, already verified. */
+  linkRef?: string;
+  userAgent: string | null;
+}
+
+export interface ProposalViewHooks {
+  /** Optional: report the view to the remote app. Must not throw. */
+  onProposalView?(event: ProposalViewEvent): Promise<void>;
 }

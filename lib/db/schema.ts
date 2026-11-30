@@ -1,4 +1,4 @@
-import { jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 /**
  * Engine-owned persistence for generated presentations — replaces the old
@@ -21,6 +21,43 @@ export const proposals = pgTable("proposals", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * One row per visit of a public share link (/p/[id]): how long the proposal
+ * was open and actively read, and how long each slide was on screen. Slides
+ * are keyed `<sectionId>#<occurrence>` (see lib/present/slides.ts), so the
+ * engine stays agnostic about what the slides are.
+ */
+export const proposalViews = pgTable(
+  "proposal_views",
+  {
+    id: text("id").primaryKey(),
+    proposalId: text("proposal_id")
+      .notNull()
+      .references(() => proposals.id, { onDelete: "cascade" }),
+    /** Random id kept in the viewer's browser: tells repeat visits apart. */
+    visitorId: text("visitor_id"),
+    /** Opened by a signed-in ProposalOS user (e.g. checking the link). */
+    internal: boolean("internal").notNull().default(false),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Time the page was visible. */
+    openMs: integer("open_ms").notNull().default(0),
+    /** Visible time with recent scroll/mouse/keyboard/touch activity. */
+    activeMs: integer("active_ms").notNull().default(0),
+    slideCount: integer("slide_count").notNull().default(0),
+    /** 0-based index of the furthest slide seen; -1 = none yet. */
+    maxSlide: integer("max_slide").notNull().default(-1),
+    /** Active time per slide, in ms: { "<sectionId>#<n>": ms }. */
+    slides: jsonb("slides").$type<Record<string, number>>().notNull().default({}),
+    device: text("device"),
+    viewportWidth: integer("viewport_width"),
+    userAgent: text("user_agent"),
+  },
+  (table) => ({
+    proposalIdx: index("proposal_views_proposal_id_idx").on(table.proposalId, table.startedAt),
+  })
+);
 
 /**
  * Authentication: admin users for template data management

@@ -18,7 +18,7 @@ export default function ShareProposalModal({
   onClose: () => void;
 }) {
   const [ttlDays, setTtlDays] = useState(7);
-  const [dealId, setDealId] = useState(""); // State for dealId
+  const [dealId, setDealId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
@@ -78,14 +78,17 @@ export default function ShareProposalModal({
                 </option>
               ))}
             </select>
-            <label className="mb-1 block text-xs text-[var(--app-muted)]">Deal ID</label>
+            <label className="mb-1 block text-xs text-[var(--app-muted)]">CRM Deal ID (optional)</label>
             <input
               type="text"
               value={dealId}
               onChange={(e) => setDealId(e.target.value)}
-              className="mb-4 w-full rounded-lg border border-[var(--app-border)] bg-transparent px-3 py-1.5 text-xs"
-              placeholder="Enter Deal ID"
+              className="mb-1 w-full rounded-lg border border-[var(--app-border)] bg-transparent px-3 py-1.5 text-xs"
+              placeholder="CRM-DEAL-2026-00045"
             />
+            <p className="mb-4 text-xs text-[var(--app-muted)]">
+              Not needed when the proposal was created from a CRM deal: views are credited to that deal.
+            </p>
             {error && <p className="mb-3 text-xs text-red-400">{error}</p>}
             <button
               type="button"

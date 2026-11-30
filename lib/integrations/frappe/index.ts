@@ -1,12 +1,14 @@
 import type { Integration, IntegrationStatus } from "../types";
 import { frappeBaseUrl, frappeGet, FrappeHttpError } from "./client";
+import { recordProposalView } from "./track-proposal";
 
 const ENV = ["FRAPPE_CRM_API_KEY", "FRAPPE_CRM_API_SECRET"];
 
 export const frappeIntegration: Integration = {
   id: "frappe-crm",
   name: "Frappe CRM",
-  description: "Prefills proposal forms from CRM deals and their products.",
+  description: "Prefills proposal forms from CRM deals and credits share-link views to the deal.",
+  onProposalView: recordProposalView,
   env: ["FRAPPE_CRM_URL", ...ENV],
 
   async check(): Promise<IntegrationStatus> {

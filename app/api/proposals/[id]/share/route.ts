@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getProposal } from "@/lib/proposal-store";
 import { requireAuth } from "@/lib/auth/context";
-import { createShareSignature } from "@/lib/share/link";
+import { createRefSignature, createShareSignature } from "@/lib/share/link";
 import { toErrorResponse } from "@/lib/utils/error-handler";
 
 const MIN_TTL_HOURS = 1;
@@ -39,9 +39,15 @@ export async function POST(
     const signature = createShareSignature(id, expiresAt);
 
     const origin = new URL(request.url).origin;
-    //i will add a field of dealId
-    const dealId = body?.dealId; 
-    const url = `${origin}/p/${id}?expires=${expiresAt}&sig=${signature}&dealId=${dealId}`;
+    const query = new URLSearchParams({ expires: String(expiresAt), sig: signature });
+    // Optional CRM reference typed in the share dialog, for proposals that
+    // don't carry one in their context. Signed, so it can't be swapped.
+    const ref = typeof body?.dealId === "string" ? body.dealId.trim() : "";
+    if (ref) {
+      query.set("ref", ref);
+      query.set("rsig", createRefSignature(id, ref));
+    }
+    const url = `${origin}/p/${id}?${query.toString()}`;
 
     return NextResponse.json({ url, expiresAt });
   } catch (error) {
