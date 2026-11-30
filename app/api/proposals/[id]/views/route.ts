@@ -1,8 +1,9 @@
 import { after, NextResponse } from "next/server";
 import { getProposal } from "@/lib/proposal-store";
-import { extractTokenFromRequest } from "@/lib/auth/context";
+import { extractTokenFromRequest, requireAuth } from "@/lib/auth/context";
 import { verifyAccessToken } from "@/lib/auth/session";
 import { notifyProposalView } from "@/lib/integrations/registry";
+import { proposalStats } from "@/lib/proposal-stats";
 import { startView, startViewSchema } from "@/lib/proposal-views";
 import { shareParamsOf, trustedLinkRef, verifyShareParams } from "@/lib/share/link";
 import { toErrorResponse } from "@/lib/utils/error-handler";
@@ -46,6 +47,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       );
     }
     return NextResponse.json({ viewId, internal });
+  } catch (error) {
+    const { message, status } = toErrorResponse(error);
+    return NextResponse.json({ error: message }, { status });
+  }
+}
+
+/** GET /api/proposals/[id]/views — signed-in users: reading statistics of this proposal. */
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  try {
+    requireAuth(request);
+    const stats = await proposalStats(id);
+    if (!stats) return NextResponse.json({ error: "Proposal not found" }, { status: 404 });
+    return NextResponse.json(stats);
   } catch (error) {
     const { message, status } = toErrorResponse(error);
     return NextResponse.json({ error: message }, { status });

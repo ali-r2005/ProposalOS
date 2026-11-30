@@ -17,6 +17,7 @@ export default function TopNavigationBar() {
   const NAV_LINKS = [
     { href: '/', label: t('nav.templates') },
     { href: '/history', label: t('nav.history') },
+    { href: '/stats', label: t('nav.stats') },
     { href: '/admin/settings', label: t('nav.settings') },
   ];
 
@@ -35,7 +36,7 @@ export default function TopNavigationBar() {
           </Link>
           <nav className="flex items-center gap-1">
             {NAV_LINKS.map((link) => {
-              const active = pathname === link.href;
+              const active = pathname === link.href || (link.href !== '/' && pathname.startsWith(`${link.href}/`));
               return (
                 <Link
                   key={link.href}

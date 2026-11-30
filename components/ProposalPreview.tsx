@@ -81,6 +81,12 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
           >
             {exporting ? "Exporting…" : "Export PDF"}
           </button>
+          <Link
+            href={`/stats/${proposalId}`}
+            className="rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-xs"
+          >
+            {t("stats.cta")}
+          </Link>
           <button
             type="button"
             onClick={() => setSharing(true)}
