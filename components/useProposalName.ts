@@ -19,6 +19,8 @@ export interface EditableProposalName {
   loaded: boolean;
   /** Saves a new title (empty clears it). Throws when the save fails. */
   rename: (title: string) => Promise<void>;
+  /** Loads the name again (after something else changed it). */
+  reload: () => void;
 }
 
 /**
@@ -32,6 +34,7 @@ export function useEditableProposalName(proposalId: string): EditableProposalNam
   const { t } = useLocale();
   const [meta, setMeta] = useState<ProposalMeta | null>(null);
   const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -47,7 +50,9 @@ export function useEditableProposalName(proposalId: string): EditableProposalNam
     return () => {
       active = false;
     };
-  }, [proposalId]);
+  }, [proposalId, revision]);
+
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
 
   const rename = useCallback(
     async (title: string) => {
@@ -71,7 +76,7 @@ export function useEditableProposalName(proposalId: string): EditableProposalNam
     });
   }
 
-  return { name, title: meta?.title ?? null, loaded: meta !== null, rename };
+  return { name, title: meta?.title ?? null, loaded: meta !== null, rename, reload };
 }
 
 /** The display name for a proposal, for headers that only show it. */

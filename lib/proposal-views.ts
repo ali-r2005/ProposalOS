@@ -42,7 +42,7 @@ function deviceFor(width: number | undefined): string | null {
 export async function startView(
   proposalId: string,
   input: StartView,
-  meta: { internal: boolean; userAgent: string | null }
+  meta: { internal: boolean; userAgent: string | null; versionId?: string | null }
 ): Promise<string> {
   const id = randomUUID();
   await getDb()
@@ -50,6 +50,7 @@ export async function startView(
     .values({
       id,
       proposalId,
+      versionId: meta.versionId ?? null,
       visitorId: input.visitorId ?? null,
       internal: meta.internal,
       slideCount: input.slideCount,

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { http, toErrorMessage } from "@/lib/utils/http";
+import { useLocale } from "@/components/LocaleProvider";
 
 const TTL_OPTIONS = [
   { label: "1 day", days: 1 },
@@ -17,7 +18,10 @@ export default function ShareProposalModal({
   proposalId: string;
   onClose: () => void;
 }) {
+  const { t } = useLocale();
   const [ttlDays, setTtlDays] = useState(7);
+  const [note, setNote] = useState("");
+  const [version, setVersion] = useState<{ number: number; created: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
@@ -28,11 +32,12 @@ export default function ShareProposalModal({
     setError(null);
     setCopied(false);
     try {
-      const { data } = await http.post<{ url: string }>(
+      const { data } = await http.post<{ url: string; version: { number: number; created: boolean } }>(
         `/api/proposals/${proposalId}/share`,
-        { ttlDays }
+        { ttlDays, note: note.trim() || undefined }
       );
       setUrl(data.url);
+      setVersion(data.version);
     } catch (err) {
       setError(toErrorMessage(err, "Could not generate the link"));
     } finally {
@@ -77,6 +82,17 @@ export default function ShareProposalModal({
                 </option>
               ))}
             </select>
+            <label htmlFor="share-note" className="mb-1 block text-xs text-[var(--app-muted)]">
+              {t("share.note")}
+            </label>
+            <input
+              id="share-note"
+              value={note}
+              maxLength={500}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder={t("share.notePlaceholder")}
+              className="mb-4 w-full rounded-lg border border-[var(--app-border)] bg-transparent px-3 py-1.5 text-xs"
+            />
             {error && <p className="mb-3 text-xs text-red-400">{error}</p>}
             <button
               type="button"
@@ -91,6 +107,13 @@ export default function ShareProposalModal({
 
         {url && (
           <>
+            {version && (
+              <p className="mb-3 text-xs text-[var(--app-muted)]">
+                {version.created
+                  ? t("share.newVersion", { number: version.number })
+                  : t("share.sameVersion", { number: version.number })}
+              </p>
+            )}
             <label className="mb-1 block text-xs text-[var(--app-muted)]">Public link</label>
             <div className="mb-3 flex items-center gap-2">
               <input

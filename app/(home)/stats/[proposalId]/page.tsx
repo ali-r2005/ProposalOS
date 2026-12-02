@@ -1,6 +1,13 @@
 import ProposalStatsView from "@/components/stats/ProposalStatsView";
 
-export default async function ProposalStatsPage({ params }: { params: Promise<{ proposalId: string }> }) {
+export default async function ProposalStatsPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ proposalId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { proposalId } = await params;
-  return <ProposalStatsView proposalId={proposalId} />;
+  const { version } = await searchParams;
+  return <ProposalStatsView proposalId={proposalId} initialVersionId={typeof version === "string" ? version : ""} />;
 }

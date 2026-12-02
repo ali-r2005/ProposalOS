@@ -10,25 +10,38 @@ import { createHmac, timingSafeEqual } from "crypto";
  */
 const SHARE_LINK_SECRET = process.env.SHARE_LINK_SECRET || "dev-secret-change-in-production";
 
-function sign(proposalId: string, expiresAt: number): string {
-  return createHmac("sha256", SHARE_LINK_SECRET)
-    .update(`${proposalId}:${expiresAt}`)
-    .digest("hex");
+/**
+ * A link to one version (`v=`) signs the version id too, so it can't be
+ * changed to open another version. Links made before versions sign only the
+ * proposal id and expiry, and keep showing the current proposal.
+ */
+function sign(proposalId: string, expiresAt: number, versionId?: string | null): string {
+  const payload = versionId ? `${proposalId}:${expiresAt}:v:${versionId}` : `${proposalId}:${expiresAt}`;
+  return createHmac("sha256", SHARE_LINK_SECRET).update(payload).digest("hex");
 }
 
-export function createShareSignature(proposalId: string, expiresAt: number): string {
-  return sign(proposalId, expiresAt);
+export function createShareSignature(proposalId: string, expiresAt: number, versionId?: string | null): string {
+  return sign(proposalId, expiresAt, versionId);
+}
+
+/** The public link to a proposal (to one version of it when `versionId` is given). */
+export function shareLinkUrl(origin: string, proposalId: string, expiresAt: number, versionId?: string | null): string {
+  const query = new URLSearchParams({ expires: String(expiresAt) });
+  if (versionId) query.set("v", versionId);
+  query.set("sig", sign(proposalId, expiresAt, versionId));
+  return `${origin}/p/${proposalId}?${query.toString()}`;
 }
 
 /** Verifies the signature and that the link hasn't expired. */
 export function verifyShareSignature(
   proposalId: string,
   expiresAt: number,
-  signature: string
+  signature: string,
+  versionId?: string | null
 ): boolean {
   if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) return false;
 
-  const expected = sign(proposalId, expiresAt);
+  const expected = sign(proposalId, expiresAt, versionId);
   const expectedBuf = Buffer.from(expected, "hex");
   const actualBuf = Buffer.from(signature, "hex");
   if (expectedBuf.length !== actualBuf.length) return false;
@@ -56,6 +69,8 @@ export function verifyRefSignature(proposalId: string, ref: string, signature: s
 export interface ShareLinkParams {
   expires?: string | null;
   sig?: string | null;
+  /** Version the link opens (absent on links made before versions). */
+  v?: string | null;
   ref?: string | null;
   rsig?: string | null;
   /** Links minted before signed refs existed carried `dealId=` unsigned. */
@@ -80,11 +95,11 @@ export function trustedLinkRef(proposalId: string, params: ShareLinkParams): str
 
 /** True when the link's `expires`/`sig` pair is valid. */
 export function verifyShareParams(proposalId: string, params: ShareLinkParams): boolean {
-  return Boolean(params.expires && params.sig && verifyShareSignature(proposalId, Number(params.expires), params.sig));
+  return Boolean(params.expires && params.sig && verifyShareSignature(proposalId, Number(params.expires), params.sig, params.v));
 }
 
 /** The share-link params of a request (the public page passes them on unchanged). */
 export function shareParamsOf(request: Request): ShareLinkParams {
   const q = new URL(request.url).searchParams;
-  return { expires: q.get("expires"), sig: q.get("sig"), ref: q.get("ref"), rsig: q.get("rsig"), dealId: q.get("dealId") };
+  return { expires: q.get("expires"), sig: q.get("sig"), v: q.get("v"), ref: q.get("ref"), rsig: q.get("rsig"), dealId: q.get("dealId") };
 }

@@ -21,7 +21,13 @@ export async function recordProposalView(event: ProposalViewEvent): Promise<void
   try {
     const { data } = await http.post<ClickResponse>(
       `${frappeBaseUrl()}/api/method/record_proposal_click`,
-      { deal_id: deal, user_agent: event.userAgent ?? "", token: process.env.CRM_API_TOKEN ?? "" },
+      {
+        deal_id: deal,
+        user_agent: event.userAgent ?? "",
+        // Ignored until the Frappe script logs it; lets the click log show "v3".
+        version: event.versionNumber ?? "",
+        token: process.env.CRM_API_TOKEN ?? "",
+      },
       { headers: { "Content-Type": "application/json" }, timeout: 10_000 }
     );
     // Frappe answers 200 even when the script failed; the status is in the body.

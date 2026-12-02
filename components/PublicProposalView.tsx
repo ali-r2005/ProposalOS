@@ -7,11 +7,14 @@ export default function PublicProposalView({
   proposalId,
   expires,
   sig,
+  version,
   query,
 }: {
   proposalId: string;
   expires?: string;
   sig?: string;
+  /** Version the link opens (signed into `sig`). */
+  version?: string;
   /** The link's own query string (expiry, signature, optional CRM reference). */
   query: string;
 }) {
@@ -27,7 +30,9 @@ export default function PublicProposalView({
     );
   }
 
-  const src = `/api/proposals/${proposalId}?expires=${encodeURIComponent(expires!)}&sig=${encodeURIComponent(sig!)}`;
+  const src =
+    `/api/proposals/${proposalId}?expires=${encodeURIComponent(expires!)}&sig=${encodeURIComponent(sig!)}` +
+    (version ? `&v=${encodeURIComponent(version)}` : "");
 
   return (
     <div className="h-screen bg-[#333]">

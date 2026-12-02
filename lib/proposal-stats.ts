@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, type SQL } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
-import { proposals, proposalViews } from "@/lib/db/schema";
+import { proposals, proposalVersions, proposalViews } from "@/lib/db/schema";
 
 /**
  * Reading statistics built from `proposal_views`, for the stats pages.
@@ -55,6 +55,8 @@ export interface VisitRow {
   reached: number;
   slideCount: number;
   returning: boolean;
+  /** Version number the link opened (null for links made before versions). */
+  version: number | null;
 }
 
 interface ViewLike {
@@ -206,8 +208,19 @@ export async function overviewStats(filter: { templateId?: string; since?: Date 
   return { totals: totalsOf(rows), proposals: proposalRows, slides };
 }
 
+export interface VersionStat {
+  id: string;
+  number: number;
+  /** Client visits of links to this version. */
+  visits: number;
+}
+
 export interface ProposalStats {
   proposal: { id: string; title: string | null; templateId: string };
+  /** Every shared version, newest first, to filter by. */
+  versions: VersionStat[];
+  /** The version the figures are for; null = all versions together. */
+  versionId: string | null;
   totals: StatsTotals;
   slides: SlideStat[];
   visits: VisitRow[];
@@ -215,8 +228,12 @@ export interface ProposalStats {
   internalVisits: number;
 }
 
-/** Every client visit of one proposal, with per-slide reading in page order. */
-export async function proposalStats(proposalId: string): Promise<ProposalStats | null> {
+/**
+ * Every client visit of one proposal, with per-slide reading in page order.
+ * With `versionId`, only the visits of links to that version, and its slides.
+ * Returns null when the proposal (or that version of it) doesn't exist.
+ */
+export async function proposalStats(proposalId: string, versionId?: string | null): Promise<ProposalStats | null> {
   const db = getDb();
   const [proposal] = await db
     .select({ id: proposals.id, title: proposals.title, templateId: proposals.templateId, html: proposals.html })
@@ -225,13 +242,29 @@ export async function proposalStats(proposalId: string): Promise<ProposalStats |
     .limit(1);
   if (!proposal) return null;
 
+  const versions = await db
+    .select({ id: proposalVersions.id, number: proposalVersions.number, html: proposalVersions.html })
+    .from(proposalVersions)
+    .where(eq(proposalVersions.proposalId, proposalId))
+    .orderBy(desc(proposalVersions.number));
+  const selected = versionId ? versions.find((v) => v.id === versionId) : undefined;
+  if (versionId && !selected) return null;
+  const numberOf = new Map(versions.map((v) => [v.id, v.number]));
+
   const all = await db
     .select()
     .from(proposalViews)
     .where(eq(proposalViews.proposalId, proposalId))
     .orderBy(desc(proposalViews.startedAt))
     .limit(MAX_VIEWS);
-  const views = all.filter((v) => !v.internal);
+  const clientViews = all.filter((v) => !v.internal);
+  const views = selected ? clientViews.filter((v) => v.versionId === selected.id) : clientViews;
+  const internalVisits = all.filter((v) => v.internal && (!selected || v.versionId === selected.id)).length;
+
+  const visitsPerVersion = new Map<string, number>();
+  for (const v of clientViews) {
+    if (v.versionId) visitsPerVersion.set(v.versionId, (visitsPerVersion.get(v.versionId) ?? 0) + 1);
+  }
 
   // A visitor is "returning" on every visit except their first one.
   const firstVisit = new Map<string, string>();
@@ -241,8 +274,10 @@ export async function proposalStats(proposalId: string): Promise<ProposalStats |
 
   return {
     proposal: { id: proposal.id, title: proposal.title, templateId: proposal.templateId },
+    versions: versions.map((v) => ({ id: v.id, number: v.number, visits: visitsPerVersion.get(v.id) ?? 0 })),
+    versionId: selected?.id ?? null,
     totals: totalsOf(views),
-    slides: slideStats(views, slideOrder(proposal.html)),
+    slides: slideStats(views, slideOrder(selected ? selected.html : proposal.html)),
     visits: views.slice(0, 100).map((v) => ({
       id: v.id,
       startedAt: v.startedAt.toISOString(),
@@ -252,7 +287,8 @@ export async function proposalStats(proposalId: string): Promise<ProposalStats |
       reached: v.maxSlide + 1,
       slideCount: v.slideCount,
       returning: Boolean(v.visitorId && firstVisit.get(v.visitorId) !== v.id),
+      version: v.versionId ? numberOf.get(v.versionId) ?? null : null,
     })),
-    internalVisits: all.length - views.length,
+    internalVisits,
   };
 }

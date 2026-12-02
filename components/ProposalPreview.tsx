@@ -6,6 +6,7 @@ import { http, toErrorMessage } from "@/lib/utils/http";
 import { useEditableProposalName } from "@/components/useProposalName";
 import ProposalNameField from "@/components/ProposalNameField";
 import ShareProposalModal from "./ShareProposalModal";
+import ProposalVersionsModal from "./ProposalVersionsModal";
 import { useLocale } from "@/components/LocaleProvider";
 
 export default function ProposalPreview({ proposalId }: { proposalId: string }) {
@@ -15,6 +16,9 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
+  /** Bumped when a version is restored, to reload the slides. */
+  const [revision, setRevision] = useState(0);
 
   // Fetch the server-rendered PDF (headless Chrome) and trigger a file download.
   async function exportPdf() {
@@ -90,6 +94,13 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
           </Link>
           <button
             type="button"
+            onClick={() => setShowVersions(true)}
+            className="rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-xs"
+          >
+            {t("versions.button")}
+          </button>
+          <button
+            type="button"
             onClick={() => setSharing(true)}
             className="rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-xs"
           >
@@ -108,11 +119,22 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
           {exportError}
         </p>
       )}
+      {showVersions && (
+        <ProposalVersionsModal
+          proposalId={proposalId}
+          onClose={() => setShowVersions(false)}
+          onRestored={() => {
+            setRevision((n) => n + 1);
+            proposalName.reload();
+          }}
+        />
+      )}
       {sharing && (
         <ShareProposalModal proposalId={proposalId} onClose={() => setSharing(false)} />
       )}
       <iframe
         ref={iframeRef}
+        key={revision}
         title="Proposal preview"
         src={`/api/proposals/${proposalId}`}
         className="w-full flex-1 border-0 bg-[#333]"

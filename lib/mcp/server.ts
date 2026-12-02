@@ -11,7 +11,8 @@ import { loadForms } from "@/lib/forms/form-generator";
 import { validateFormInput } from "@/lib/forms/form-validator";
 import { loadPlugin, runPlugins } from "@/lib/plugins/plugin-loader";
 import { runProvider } from "@/lib/providers/provider-loader";
-import { createShareSignature } from "@/lib/share/link";
+import { shareLinkUrl } from "@/lib/share/link";
+import { createVersion } from "@/lib/proposal-versions";
 import {
   getProposal,
   getProposalMeta,
@@ -473,21 +474,26 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
     "get_share_link",
     {
       title: "Get a public share link",
-      description: "Create a public link to view the proposal without logging in. Anyone with the link can view it until it expires.",
+      description:
+        "Create a public link to view the proposal without logging in. Anyone with the link can view it until it expires. " +
+        "Sharing saves the proposal as a new version (the client keeps seeing that version even if the proposal is edited later); " +
+        "pass a short note saying what changed since the last version sent.",
       inputSchema: {
         proposalId: z.string(),
         ttlDays: z.number().min(1).max(SHARE_TTL_MAX_DAYS).optional().describe("Days until the link expires (default 30)"),
+        note: z.string().max(500).optional().describe("What changed since the last version sent, e.g. \"New hotel, 120 guests\""),
       },
     },
-    ({ proposalId, ttlDays }) =>
+    ({ proposalId, ttlDays, note }) =>
       guarded(async () => {
-        const meta = await getProposalMeta(proposalId);
-        if (!meta) return fail(`Proposal "${proposalId}" not found`);
+        const version = await createVersion(proposalId, { id: user.id, name: user.displayName }, note);
+        if (!version) return fail(`Proposal "${proposalId}" not found`);
         const expiresAt = Date.now() + (ttlDays ?? 30) * 24 * 60 * 60 * 1000;
-        const sig = createShareSignature(proposalId, expiresAt);
         return ok({
-          url: `${origin}/p/${proposalId}?expires=${expiresAt}&sig=${sig}`,
+          url: shareLinkUrl(origin, proposalId, expiresAt, version.id),
           expiresAt: new Date(expiresAt).toISOString(),
+          version: version.number,
+          newVersion: version.created,
         });
       })
   );

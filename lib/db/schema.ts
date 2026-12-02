@@ -23,6 +23,36 @@ export const proposals = pgTable("proposals", {
 });
 
 /**
+ * A frozen copy of a proposal, saved each time it is shared. A share link
+ * points to one version, so the client keeps seeing exactly what was sent
+ * while the team goes on editing the proposal itself (the current draft).
+ */
+export const proposalVersions = pgTable(
+  "proposal_versions",
+  {
+    id: text("id").primaryKey(),
+    proposalId: text("proposal_id")
+      .notNull()
+      .references(() => proposals.id, { onDelete: "cascade" }),
+    /** 1, 2, 3… per proposal, in the order they were shared. */
+    number: integer("number").notNull(),
+    title: text("title"),
+    lang: text("lang"),
+    html: text("html").notNull(),
+    context: jsonb("context").$type<Record<string, unknown>>().notNull(),
+    /** What changed, written by whoever shared it (optional). */
+    note: text("note"),
+    /** Who shared it; the name is kept if the user is deleted later. */
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: text("created_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    numberIdx: uniqueIndex("proposal_versions_proposal_number_idx").on(table.proposalId, table.number),
+  })
+);
+
+/**
  * One row per visit of a public share link (/p/[id]): how long the proposal
  * was open and actively read, and how long each slide was on screen. Slides
  * are keyed `<sectionId>#<occurrence>` (see lib/present/slides.ts), so the
@@ -36,6 +66,8 @@ export const proposalViews = pgTable(
       .notNull()
       .references(() => proposals.id, { onDelete: "cascade" }),
     /** Random id kept in the viewer's browser: tells repeat visits apart. */
+    /** The version the link pointed to (null for links made before versions). */
+    versionId: text("version_id").references(() => proposalVersions.id, { onDelete: "set null" }),
     visitorId: text("visitor_id"),
     /** Opened by a signed-in ProposalOS user (e.g. checking the link). */
     internal: boolean("internal").notNull().default(false),

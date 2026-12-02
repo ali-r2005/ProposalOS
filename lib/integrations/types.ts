@@ -38,6 +38,8 @@ export interface ProposalViewEvent {
   /** CRM reference carried by the link itself, already verified. */
   linkRef?: string;
   userAgent: string | null;
+  /** Version number the link opened (absent for links made before versions). */
+  versionNumber?: number;
 }
 
 export interface ProposalViewHooks {

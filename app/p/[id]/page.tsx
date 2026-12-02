@@ -1,7 +1,7 @@
 import PublicProposalView from "@/components/PublicProposalView";
 
 /** Link params passed on to the API calls; anything else in the URL is dropped. */
-const LINK_PARAMS = ["expires", "sig", "ref", "rsig", "dealId"] as const;
+const LINK_PARAMS = ["expires", "sig", "v", "ref", "rsig", "dealId"] as const;
 
 /**
  * Public, unauthenticated proposal view — the link sent to a lead in email.
@@ -29,6 +29,7 @@ export default async function PublicProposalPage({
       proposalId={id}
       expires={query.get("expires") ?? undefined}
       sig={query.get("sig") ?? undefined}
+      version={query.get("v") ?? undefined}
       query={query.toString()}
     />
   );
