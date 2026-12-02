@@ -53,6 +53,7 @@ templates/<template-id>/
   providers/*.ts     optional: fetch or reshape data for a slide
   plugins/*.ts       optional: prefill the form when it opens
   prompts/*.md       optional: AI prompts that write slide text
+  claude-guide.md    optional: instructions for Claude when it fills this template through the connector
   db/schema.ts       optional: the template's own database tables (see docs/database.md)
 ```
 
@@ -303,6 +304,18 @@ Return ONLY this JSON: { "destination-paragraphs": ["…", "…"] }
 Output format: Valid JSON only.
 ```
 The keys of the returned JSON are added to the context, so slides read them like any other field.
+
+### Guide for Claude (connector)
+
+`claude-guide.md`, at the root of the template. When someone asks Claude (through the ProposalOS connector) to make a proposal from this template, `get_template_form` hands Claude this file along with the form, and Claude follows it. Write it for Claude, in plain Markdown:
+
+- which plugin to run first (e.g. `prefill_form` with `{ "deal": "<id>" }`) and what not to invent;
+- the questions to ask the salesperson;
+- what to propose for approval before writing everything (e.g. the concept);
+- how to write each creative field: length, tone, line format, which values must match each other;
+- which fields to leave alone (photos, computed dates).
+
+It ships with the template, so every team member's Claude gets the current version after a deploy: nothing to install. Keep the field labels short and put the writing rules here. See `templates/reco-events/claude-guide.md`.
 
 ---
 

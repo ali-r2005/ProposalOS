@@ -15,6 +15,7 @@ templates/<template-id>/
   providers/*.ts     optional — reshape/fetch data for `source: database` sections
   plugins/*.ts       optional — prefill the form on open (listed in manifest "plugins")
   prompts/*.md       optional — AI prompts for `source: ai` sections (folder may also be spelled `propmts/`)
+  claude-guide.md    optional — instructions for Claude when it fills the template through the connector
   db/schema.ts       optional — template-owned tables under pgSchema("tmpl_<id>")
 ```
 
@@ -158,6 +159,10 @@ Return ONLY this JSON: { "destination-paragraphs": ["…", "…"] }
 Output format: Valid JSON only.
 ```
 The returned keys are merged into the context, so components read them like any other field.
+
+## claude-guide.md
+
+Optional Markdown at the template root. The connector's `get_template_form` returns it as `guide`, and Claude follows it when building a proposal from this template: which plugin to run first, the questions to ask, what to get approved before writing, how to write each creative field (length, tone, line formats, values that must match), and which fields to leave alone. The engine passes it through without reading it. Example: `templates/reco-events/claude-guide.md`.
 
 ## Languages (e.g. FR + EN in one template)
 

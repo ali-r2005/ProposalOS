@@ -1,3 +1,5 @@
+import { promises as fs } from "fs";
+import path from "path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -34,6 +36,7 @@ import { toErrorResponse } from "@/lib/utils/error-handler";
 
 const SERVER_INSTRUCTIONS = `ProposalOS generates presentation proposals from templates.
 Typical flow: list_templates → get_template_form (learn the field keys) → optionally prefill_form (e.g. from a CRM record) → ask the user for missing required values → create_proposal.
+When get_template_form returns a "guide", it is the template team's instructions for Claude (questions to ask, how to write the creative fields): follow it.
 To change a proposal: get_proposal → update_proposal. Changing values re-renders the slides from the template, which discards edits made by hand in the visual editor, so tell the user before doing it.
 Values are keyed by the form field "key". Image fields take image URLs.
 Always give the user the links returned by create_proposal / update_proposal.`;
@@ -113,6 +116,19 @@ function formKeys(groups: FormGroup[]): Set<string> {
   return new Set(groups.flatMap((g) => g.fields.map((f) => f.key)));
 }
 
+/** A template's optional guide for Claude (`claude-guide.md` in its folder),
+ *  passed through as written: the engine never reads its content. */
+const GUIDE_FILE = "claude-guide.md";
+
+async function templateGuide(template: LoadedTemplate): Promise<string | null> {
+  try {
+    const guide = await fs.readFile(path.join(template.paths.root, GUIDE_FILE), "utf-8");
+    return guide.trim() || null;
+  } catch {
+    return null; // No guide: the form's labels are the only instructions.
+  }
+}
+
 async function pluginDescriptions(template: LoadedTemplate): Promise<Array<{ name: string; description: string }>> {
   const result: Array<{ name: string; description: string }> = [];
   for (const name of template.manifest.plugins ?? []) {
@@ -180,7 +196,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
     {
       title: "Get a template's form",
       description:
-        "Return the form steps and fields of a template (key, type, label, required, options), its languages, and its prefill plugins. Call this before create_proposal to know which keys to fill.",
+        "Return the form steps and fields of a template (key, type, label, required, options), its languages, its prefill plugins and, when the template has one, its guide for Claude. Call this before create_proposal to know which keys to fill, and follow the guide.",
       inputSchema: { templateId: z.string().describe("Template id from list_templates") },
       annotations: { readOnlyHint: true },
     },
@@ -188,8 +204,10 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
       guarded(async () => {
         const template = await loadTemplate(templateId);
         const groups = await loadForms(template);
+        const guide = await templateGuide(template);
         return ok({
           templateId,
+          ...(guide ? { guide } : {}),
           defaultLanguage: template.manifest.lang,
           languages: templateLanguages(template.manifest),
           steps: groups.map((g) => ({
