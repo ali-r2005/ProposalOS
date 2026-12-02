@@ -33,6 +33,8 @@ templates/<template-id>/
   "canvas": { "width": 1920, "height": 1080, "aspectRatio": "16:9" }
 }
 ```
+`"recomputeOnEdit": true` (optional) makes every edit (the Edit page's autosave, the connector's `update_proposal`) re-run the template's providers, so values they compute from the form follow the edits. Use it when the slides are shaped by a provider and there is no AI text; without it, edits redraw the saved values as they are.
+
 `lang` is the language of the template's own content (labels, slide text, prompts) — not the app UI language. `plugins` lists file names in `plugins/` (no extension); omit or `[]` for none.
 
 ## blueprint.yaml

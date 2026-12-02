@@ -10,6 +10,10 @@ export interface UserSettings {
   autosaveEnabled: boolean;
   /** Idle delay before an autosave fires, in milliseconds. */
   autosaveIntervalMs: number;
+  /** Autosave in the Edit page's form (see components/ProposalEditor.tsx). */
+  formAutosaveEnabled: boolean;
+  /** Idle delay before the form autosaves, in milliseconds. */
+  formAutosaveIntervalMs: number;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -17,6 +21,10 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   // so it's opt-in rather than something that surprises an existing user.
   autosaveEnabled: false,
   autosaveIntervalMs: 5000,
+  // Off by default for the same reason: saving the form rebuilds the slides,
+  // which discards edits made in the visual editor.
+  formAutosaveEnabled: false,
+  formAutosaveIntervalMs: 1000,
 };
 
 /**
@@ -35,6 +43,18 @@ export function isValidAutosaveInterval(value: unknown): value is number {
   return AUTOSAVE_INTERVALS.some((option) => option.value === value);
 }
 
+/** Selectable delays for the Edit page's form autosave (shorter: it saves typed text). */
+export const FORM_AUTOSAVE_INTERVALS = [
+  { value: 1000, labelKey: "settings.form.interval.1s" },
+  { value: 2000, labelKey: "settings.form.interval.2s" },
+  { value: 5000, labelKey: "settings.form.interval.5s" },
+  { value: 10000, labelKey: "settings.form.interval.10s" },
+] as const;
+
+export function isValidFormAutosaveInterval(value: unknown): value is number {
+  return FORM_AUTOSAVE_INTERVALS.some((option) => option.value === value);
+}
+
 /** Fill in any key the stored blob is missing, so callers get a total object. */
 export function withSettingDefaults(stored: Record<string, unknown> | null | undefined): UserSettings {
   const merged = { ...DEFAULT_USER_SETTINGS, ...(stored ?? {}) } as UserSettings;
@@ -42,6 +62,9 @@ export function withSettingDefaults(stored: Record<string, unknown> | null | und
   // leave the <select> with nothing matching — fall back to the default.
   if (!isValidAutosaveInterval(merged.autosaveIntervalMs)) {
     merged.autosaveIntervalMs = DEFAULT_USER_SETTINGS.autosaveIntervalMs;
+  }
+  if (!isValidFormAutosaveInterval(merged.formAutosaveIntervalMs)) {
+    merged.formAutosaveIntervalMs = DEFAULT_USER_SETTINGS.formAutosaveIntervalMs;
   }
   return merged;
 }

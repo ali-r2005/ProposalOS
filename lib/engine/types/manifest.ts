@@ -23,5 +23,10 @@ export interface TemplateManifest {
   /** Names of files under plugins/ to run (without extension). Opt-in: templates
    *  that omit this run no plugin logic at all. */
   plugins?: string[];
+  /** When true, editing a proposal (the Edit page, the connector's
+   *  update_proposal) re-runs the template's sources so computed values follow
+   *  the edited fields. For templates whose slides are computed from the form
+   *  and have no AI text to lose; others keep hand edits to computed values. */
+  recomputeOnEdit?: boolean;
   canvas: Canvas;
 }

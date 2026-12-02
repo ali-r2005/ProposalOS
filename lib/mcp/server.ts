@@ -410,7 +410,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
         "A title-only change never touches the slides.",
         "Changing values or the language re-renders every slide from the template, which DISCARDS edits made by hand in the visual editor: tell the user and get their OK, then pass rebuild: true.",
         "mode \"rerender\" (default) applies the changes as they are and redraws the slides: AI-written text and other computed values are kept, including your own edits to them (computed keys from get_proposal with includeComputed). Use it for almost every change.",
-        "mode \"regenerate\" re-runs the template's providers and AI (slower, costs an AI call, replaces AI text and any hand edits to it). Use it only when the user wants AI text rewritten or computed/fetched values recalculated from changed inputs. It is the default when the language changes, so AI text follows the new language.",
+        "mode \"regenerate\" re-runs the template's providers and AI (slower, costs an AI call, replaces AI text and any hand edits to it). Use it only when the user wants AI text rewritten or computed/fetched values recalculated from changed inputs. It is the default when the language changes, so AI text follows the new language, and for templates that recompute on edit (their slides are computed from the fields, with no AI text).",
       ].join(" "),
       inputSchema: {
         proposalId: z.string(),
@@ -442,8 +442,11 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
         let slides: number | undefined;
         const nextLang = lang !== undefined ? resolveLanguage(template.manifest, lang) : proposal.lang;
 
-        // Redraw by default; a language change regenerates so AI text follows it.
-        const effectiveMode = mode ?? (lang !== undefined ? "regenerate" : "rerender");
+        // Redraw by default. Regenerate when the language changes (so AI text
+        // follows it) and for templates whose slides are computed from the
+        // fields (manifest `recomputeOnEdit`).
+        const effectiveMode =
+          mode ?? (lang !== undefined || template.manifest.recomputeOnEdit ? "regenerate" : "rerender");
         if (rerenders) {
           const merged = withoutLanguage({ ...proposal.context, ...(changes ?? {}) });
           const context = effectiveMode === "regenerate" ? await buildContext(template, merged, nextLang ?? undefined) : merged;

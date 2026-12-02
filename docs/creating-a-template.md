@@ -84,6 +84,8 @@ So a form field with `"key": "event-name"` appears on a slide as `{{[event-name]
 - `languages` lists every language a proposal can be generated in. Leave it out for a single-language template. See [Languages](#languages).
 - `plugins` lists the files in `plugins/` to run, without the extension. Leave it `[]` if you have none.
 
+**Recompute on edit.** Add `"recomputeOnEdit": true` when your slides are shaped by a provider from the form (lists split from text areas, page numbers, computed dates) and the template has no AI text. Then every edit (the Edit page saves automatically, and Claude's updates) runs the providers again, so the slides follow the edited fields. Without it, an edit redraws the saved values as they are, which keeps hand edits to fetched or AI-written values.
+
 ### blueprint.yaml
 
 One entry per section. A section renders one component, once or once per item of a list.

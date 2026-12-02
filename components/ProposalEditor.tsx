@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { http, toErrorMessage } from "@/lib/utils/http";
 import { ContextEditor } from "@/components/ContextValueEditor";
 import { useProposalName } from "@/components/useProposalName";
+import { useUserSettings } from "@/components/useUserSettings";
 
 const PANEL_DEFAULT = 420;
 const PANEL_MIN = 280;
 /** Space always left for the preview. */
 const PREVIEW_MIN = 320;
 const PANEL_WIDTH_KEY = "proposalEditor.panelWidth";
+type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
 function clampPanel(width: number): number {
   const max = Math.max(PANEL_MIN, window.innerWidth - PREVIEW_MIN);
@@ -19,12 +21,27 @@ function clampPanel(width: number): number {
 
 export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const proposalName = useProposalName(proposalId);
+  // Autosave is a per-account preference (Settings → Preferences → Edit page).
+  const { settings } = useUserSettings();
+  const autosave = settings.formAutosaveEnabled;
+  const autosaveRef = useRef(autosave);
+  autosaveRef.current = autosave;
   const [context, setContext] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [status, setStatus] = useState<SaveStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [previewKey, setPreviewKey] = useState(0);
+  /** Saving recomputes the template's values (manifest `recomputeOnEdit`). */
+  const [recompute, setRecompute] = useState(false);
+  const [formKeys, setFormKeys] = useState<string[]>([]);
+  // Autosave bookkeeping: the latest context, whether it changed since the
+  // last save, and whether a save is running (saves never overlap).
+  const latest = useRef<Record<string, unknown> | null>(null);
+  const dirty = useRef(false);
+  const inFlight = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const previewScroll = useRef(0);
   const [panelWidth, setPanelWidth] = useState(PANEL_DEFAULT);
   const [resizing, setResizing] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -73,46 +90,108 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
 
   useEffect(() => {
     http
-      .get<{ context?: Record<string, unknown>; error?: string }>(
+      .get<{ context?: Record<string, unknown>; recompute?: boolean; formKeys?: string[]; error?: string }>(
         `/api/proposals/${proposalId}/context`
       )
       .then(({ data }) => {
-        if (data.context) setContext(data.context);
-        else setError(data.error ?? "Failed to load context");
+        if (data.context) {
+          setContext(data.context);
+          latest.current = data.context;
+          setRecompute(data.recompute === true);
+          setFormKeys(data.formKeys ?? []);
+        } else setError(data.error ?? "Failed to load context");
       })
       .catch((err) => setError(toErrorMessage(err, "Failed to load context")))
       .finally(() => setLoading(false));
   }, [proposalId]);
 
-  function updateKey(key: string, value: unknown) {
-    setContext((prev) => (prev ? { ...prev, [key]: value } : prev));
-    setSaved(false);
-  }
-
-  async function save() {
-    if (!context) return;
-    setSaving(true);
+  /** Saves the latest context; runs again afterwards if it changed meanwhile. */
+  const save = useCallback(async () => {
+    if (!latest.current || inFlight.current) return;
+    inFlight.current = true;
+    dirty.current = false;
+    setStatus("saving");
     setError(null);
-    setSaved(false);
     try {
       const { data } = await http.put<{ success?: boolean; error?: string }>(
         `/api/proposals/${proposalId}/context`,
-        { context },
+        { context: latest.current },
         { validateStatus: () => true }
       );
       if (!data.success) {
+        dirty.current = true;
+        setStatus("error");
         setError(data.error ?? "Save failed");
         return;
       }
-      setSaved(true);
-      // Force the preview iframe to refetch the re-rendered html.
+      // Reload the preview with the re-rendered html, keeping its scroll position.
+      try {
+        previewScroll.current = iframeRef.current?.contentWindow?.scrollY ?? 0;
+      } catch {
+        previewScroll.current = 0;
+      }
       setPreviewKey((k) => k + 1);
+      setStatus(dirty.current ? "pending" : "saved");
     } catch (err) {
+      dirty.current = true;
+      setStatus("error");
       setError(toErrorMessage(err, "Save failed"));
     } finally {
-      setSaving(false);
+      inFlight.current = false;
+    }
+    // Changes typed during the save: autosave saves them too; otherwise they
+    // wait for the Save button.
+    if (dirty.current && autosaveRef.current) void save();
+  }, [proposalId]);
+
+  function updateKey(key: string, value: unknown) {
+    setContext((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, [key]: value };
+      latest.current = next;
+      return next;
+    });
+    dirty.current = true;
+    setStatus("pending");
+    window.clearTimeout(timer.current);
+    if (autosave) timer.current = window.setTimeout(() => void save(), settings.formAutosaveIntervalMs);
+  }
+
+  // Warn before leaving while a change is not saved yet.
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (dirty.current || inFlight.current) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  function restorePreviewScroll() {
+    try {
+      iframeRef.current?.contentWindow?.scrollTo(0, previewScroll.current);
+    } catch {
+      // Preview not readable: it just starts at the top.
     }
   }
+
+  // Templates that recompute on save overwrite their computed values, so only
+  // the form's own fields are shown. The hidden values (computed ones, ids a
+  // plugin kept such as a CRM deal) are still sent with every save.
+  const editable =
+    context && recompute
+      ? Object.fromEntries(Object.entries(context).filter(([key]) => formKeys.includes(key)))
+      : context;
+
+  const statusLabel: Record<SaveStatus, string> = {
+    idle: autosave ? "Changes save automatically" : "",
+    pending: autosave ? "Unsaved changes…" : "Unsaved changes",
+    saving: "Saving…",
+    saved: "All changes saved ✓",
+    error: "Not saved",
+  };
 
   return (
     <div className="flex h-screen flex-col">
@@ -134,14 +213,19 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           >
             Visual editor
           </Link>
-          <button
-            type="button"
-            onClick={save}
-            disabled={saving || !context}
-            className="rounded-lg bg-[var(--app-accent)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
-          >
-            {saving ? "Saving…" : saved ? "Saved ✓" : "Save & refresh preview"}
-          </button>
+          <span role="status" className="text-xs text-[var(--app-muted)]">
+            {statusLabel[status]}
+          </span>
+          {(!autosave || status === "error") && (
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={status === "saving" || !context}
+              className="rounded-lg bg-[var(--app-accent)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+            >
+              {autosave ? "Retry" : "Save & refresh preview"}
+            </button>
+          )}
         </div>
       </header>
 
@@ -158,7 +242,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           style={{ width: panelWidth }}
         >
           {loading && <p className="text-sm text-[var(--app-muted)]">Loading context…</p>}
-          {context && <ContextEditor context={context} onChange={updateKey} />}
+          {editable && <ContextEditor context={editable} onChange={updateKey} />}
         </div>
         {/* Drag to resize the form; double-click resets; arrow keys when focused. */}
         <div
@@ -174,7 +258,9 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           className={`w-1.5 shrink-0 cursor-col-resize border-r border-[var(--app-border)] transition-colors hover:bg-[var(--app-accent)] focus-visible:bg-[var(--app-accent)] focus-visible:outline-none ${resizing ? "bg-[var(--app-accent)]" : "bg-[var(--app-panel)]"}`}
         />
         <iframe
+          ref={iframeRef}
           key={previewKey}
+          onLoad={restorePreviewScroll}
           title="Proposal preview"
           src={`/api/proposals/${proposalId}`}
           // While dragging, the iframe would swallow the pointer events.

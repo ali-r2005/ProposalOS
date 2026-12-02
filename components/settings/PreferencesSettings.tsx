@@ -4,7 +4,7 @@ import { useLocale } from '@/components/LocaleProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import { useUserSettings } from '@/components/useUserSettings';
 import { LOCALES, type Locale } from '@/lib/i18n/t';
-import { AUTOSAVE_INTERVALS, type UserSettings } from '@/lib/settings';
+import { AUTOSAVE_INTERVALS, FORM_AUTOSAVE_INTERVALS, type UserSettings } from '@/lib/settings';
 import { toErrorMessage } from '@/lib/utils/http';
 import { Field, NoticeText, SettingsCard, inputClass, useNotice } from './ui';
 
@@ -90,6 +90,40 @@ export default function PreferencesSettings() {
                 className={inputClass}
               >
                 {AUTOSAVE_INTERVALS.map((option) => (
+                  <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
+      </SettingsCard>
+
+      <SettingsCard title={t('settings.form.title')} action={<NoticeText notice={notice} />}>
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={settings.formAutosaveEnabled}
+            disabled={loading}
+            onChange={(e) => save({ formAutosaveEnabled: e.target.checked })}
+            className="mt-1 h-4 w-4 accent-[var(--app-accent)] disabled:opacity-50"
+          />
+          <span>
+            <span className="block text-sm font-medium text-[var(--app-text)]">{t('settings.form.autosave')}</span>
+            <span className="block text-sm text-[var(--app-muted)]">{t('settings.form.autosaveHint')}</span>
+          </span>
+        </label>
+
+        {settings.formAutosaveEnabled && (
+          <div className="mt-4 pl-7 sm:max-w-xs">
+            <Field label={t('settings.editor.intervalLabel')} hint={t('settings.editor.intervalHint')} htmlFor="form-autosave-interval">
+              <select
+                id="form-autosave-interval"
+                value={settings.formAutosaveIntervalMs}
+                disabled={loading}
+                onChange={(e) => save({ formAutosaveIntervalMs: Number(e.target.value) })}
+                className={inputClass}
+              >
+                {FORM_AUTOSAVE_INTERVALS.map((option) => (
                   <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
                 ))}
               </select>
