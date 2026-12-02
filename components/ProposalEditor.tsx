@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { http, toErrorMessage } from "@/lib/utils/http";
 import { ContextEditor } from "@/components/ContextValueEditor";
-import { useProposalName } from "@/components/useProposalName";
+import { useEditableProposalName } from "@/components/useProposalName";
+import ProposalNameField from "@/components/ProposalNameField";
 import { useUserSettings } from "@/components/useUserSettings";
 import { enableSlideTextEditing, isEditingSlideText } from "@/components/slideTextEditing";
 
@@ -21,7 +22,7 @@ function clampPanel(width: number): number {
 }
 
 export default function ProposalEditor({ proposalId }: { proposalId: string }) {
-  const proposalName = useProposalName(proposalId);
+  const proposalName = useEditableProposalName(proposalId);
   // Autosave is a per-account preference (Settings → Preferences → Edit page).
   const { settings } = useUserSettings();
   const autosave = settings.formAutosaveEnabled;
@@ -254,7 +255,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       <header className="flex items-center justify-between border-b border-[var(--app-border)] bg-[var(--app-panel)] px-6 py-3">
         <div>
           <h1 className="text-sm font-semibold">Edit proposal</h1>
-          <p className="text-xs text-[var(--app-muted)]">{proposalName}</p>
+          <ProposalNameField proposal={proposalName} />
         </div>
         <div className="flex items-center gap-3">
           <Link

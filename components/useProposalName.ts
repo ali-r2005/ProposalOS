@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { http } from "@/lib/utils/http";
 import { useLocale } from "@/components/LocaleProvider";
 
@@ -10,14 +10,25 @@ interface ProposalMeta {
   createdAt: string;
 }
 
+export interface EditableProposalName {
+  /** What headers show: the title, or the "Untitled — {date}" fallback. */
+  name: string;
+  /** The saved title itself (null when the proposal has none). */
+  title: string | null;
+  /** True once the metadata is loaded, so the name can be edited. */
+  loaded: boolean;
+  /** Saves a new title (empty clears it). Throws when the save fails. */
+  rename: (title: string) => Promise<void>;
+}
+
 /**
- * The display name for a proposal, for the editor/preview headers.
+ * The display name for a proposal, plus a way to rename it.
  *
  * Falls back to the same "Untitled — {date}" label the history list uses, and
  * to the raw id if the lookup fails outright — a header must always render
  * something, and the id is still better than an empty line.
  */
-export function useProposalName(proposalId: string): string {
+export function useEditableProposalName(proposalId: string): EditableProposalName {
   const { t } = useLocale();
   const [meta, setMeta] = useState<ProposalMeta | null>(null);
   const [failed, setFailed] = useState(false);
@@ -38,16 +49,32 @@ export function useProposalName(proposalId: string): string {
     };
   }, [proposalId]);
 
-  if (failed) return proposalId;
-  if (!meta) return "";
-  if (meta.title) return meta.title;
+  const rename = useCallback(
+    async (title: string) => {
+      const { data } = await http.patch<{ proposal?: ProposalMeta }>(`/api/proposals/${proposalId}/meta`, { title });
+      if (data.proposal) setMeta(data.proposal);
+    },
+    [proposalId]
+  );
 
-  // Same format as the history list, so an untitled proposal reads
-  // identically wherever it appears.
-  return t("history.untitled", {
-    date: new Date(meta.createdAt).toLocaleString(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }),
-  });
+  let name = "";
+  if (failed) name = proposalId;
+  else if (meta?.title) name = meta.title;
+  else if (meta) {
+    // Same format as the history list, so an untitled proposal reads
+    // identically wherever it appears.
+    name = t("history.untitled", {
+      date: new Date(meta.createdAt).toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    });
+  }
+
+  return { name, title: meta?.title ?? null, loaded: meta !== null, rename };
+}
+
+/** The display name for a proposal, for headers that only show it. */
+export function useProposalName(proposalId: string): string {
+  return useEditableProposalName(proposalId).name;
 }

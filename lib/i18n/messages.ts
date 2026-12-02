@@ -24,6 +24,9 @@ const en = {
 
   "nav.stats": "Statistics",
   "stats.cta": "Statistics",
+  "proposal.rename": "Rename",
+  "proposal.renamePlaceholder": "Proposal name",
+  "proposal.renameFailed": "Could not rename the proposal",
   "stats.title": "Statistics",
   "stats.subtitle": "How clients read the proposals you share: reading time, how far they go, and which slides they read or skip. Your team's own views are not counted.",
   "stats.loading": "Loading…",
@@ -291,6 +294,9 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
 
     "nav.stats": "Statistiques",
     "stats.cta": "Statistiques",
+    "proposal.rename": "Renommer",
+    "proposal.renamePlaceholder": "Nom de la proposition",
+    "proposal.renameFailed": "Impossible de renommer la proposition",
     "stats.title": "Statistiques",
     "stats.subtitle": "Comment les clients lisent les propositions partagées : temps de lecture, jusqu'où ils vont, et quelles diapositives ils lisent ou sautent. Les vues de votre équipe ne sont pas comptées.",
     "stats.loading": "Chargement…",
