@@ -6,6 +6,7 @@ import { http, toErrorMessage } from "@/lib/utils/http";
 import { ContextEditor } from "@/components/ContextValueEditor";
 import { useProposalName } from "@/components/useProposalName";
 import { useUserSettings } from "@/components/useUserSettings";
+import { enableSlideTextEditing, isEditingSlideText } from "@/components/slideTextEditing";
 
 const PANEL_DEFAULT = 420;
 const PANEL_MIN = 280;
@@ -42,6 +43,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const timer = useRef<number | undefined>(undefined);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const previewScroll = useRef(0);
+  const stopSlideEditing = useRef<(() => void) | undefined>(undefined);
   const [panelWidth, setPanelWidth] = useState(PANEL_DEFAULT);
   const [resizing, setResizing] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -154,7 +156,32 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     dirty.current = true;
     setStatus("pending");
     window.clearTimeout(timer.current);
-    if (autosave) timer.current = window.setTimeout(() => void save(), settings.formAutosaveIntervalMs);
+    if (autosave) scheduleAutosave();
+  }
+
+  /** Autosave after the chosen delay, but never while text is being typed on a
+   *  slide: saving reloads the preview, which would interrupt the typing. */
+  function scheduleAutosave() {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      if (isEditingSlideText(iframeRef.current?.contentDocument)) scheduleAutosave();
+      else void save();
+    }, settings.formAutosaveIntervalMs);
+  }
+
+  function fieldRow(key: string): HTMLElement | null {
+    return panelRef.current?.querySelector<HTMLElement>(`[data-context-key="${CSS.escape(key)}"]`) ?? null;
+  }
+
+  /** Scrolls the form to a field and highlights it (a value clicked on a slide). */
+  function revealField(key: string) {
+    const row = fieldRow(key);
+    if (!row) return;
+    if (row instanceof HTMLDetailsElement) row.open = true;
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    row.querySelector<HTMLElement>("input, textarea, select")?.focus({ preventScroll: true });
+    row.classList.add("ring-2", "ring-[var(--app-accent)]");
+    window.setTimeout(() => row.classList.remove("ring-2", "ring-[var(--app-accent)]"), 1600);
   }
 
   // Warn before leaving while a change is not saved yet.
@@ -169,13 +196,42 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     };
   }, []);
 
-  function restorePreviewScroll() {
+  /** Makes the preview's slide text editable. Needs both the preview and the
+   *  form loaded, which can finish in either order, so both call it. */
+  function attachSlideEditing() {
+    stopSlideEditing.current?.();
+    stopSlideEditing.current = undefined;
+    try {
+      const doc = iframeRef.current?.contentDocument;
+      if (!doc || doc.readyState !== "complete" || !latest.current) return;
+      const accent = getComputedStyle(document.documentElement).getPropertyValue("--app-accent").trim();
+      stopSlideEditing.current = enableSlideTextEditing(doc, latest.current, {
+        accent: accent || "currentColor",
+        onEdit: updateKey,
+        onReveal: revealField,
+        canReveal: (key) => fieldRow(key) !== null,
+      });
+    } catch {
+      // Preview not readable: no text editing on the slides.
+    }
+  }
+
+  /** On every preview load: keep the scroll position, make slide text editable. */
+  function onPreviewLoad() {
     try {
       iframeRef.current?.contentWindow?.scrollTo(0, previewScroll.current);
     } catch {
       // Preview not readable: it just starts at the top.
     }
+    attachSlideEditing();
   }
+
+  // The form arrived after the preview: attach now that its fields are rendered.
+  useEffect(() => {
+    if (!loading) attachSlideEditing();
+    // Runs once, when loading ends; later previews attach from onPreviewLoad.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
 
   // Templates that recompute on save overwrite their computed values, so only
   // the form's own fields are shown. The hidden values (computed ones, ids a
@@ -260,7 +316,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         <iframe
           ref={iframeRef}
           key={previewKey}
-          onLoad={restorePreviewScroll}
+          onLoad={onPreviewLoad}
           title="Proposal preview"
           src={`/api/proposals/${proposalId}`}
           // While dragging, the iframe would swallow the pointer events.

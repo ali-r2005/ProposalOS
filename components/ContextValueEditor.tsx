@@ -168,7 +168,7 @@ export function ContextEditor({
         const isBranch = Array.isArray(value) || isPlainObject(value);
         if (!isBranch) {
           return (
-            <div key={key}>
+            <div key={key} data-context-key={key} className="rounded-lg transition-shadow">
               <label className="mb-1 block text-sm font-medium">{labelize(key)}</label>
               <ContextValueEditor value={value} onChange={(next) => onChange(key, next)} />
             </div>
@@ -179,7 +179,7 @@ export function ContextEditor({
         const noun = Array.isArray(value) ? "item" : "field";
 
         return (
-          <details key={key} className="rounded-lg border border-[var(--app-border)] p-3">
+          <details key={key} data-context-key={key} className="rounded-lg border border-[var(--app-border)] p-3 transition-shadow">
             <summary className="cursor-pointer text-sm font-semibold">
               {labelize(key)}{" "}
               <span className="text-xs font-normal text-[var(--app-muted)]">
