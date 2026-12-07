@@ -86,6 +86,14 @@ So a form field with `"key": "event-name"` appears on a slide as `{{[event-name]
 
 **Recompute on edit.** Add `"recomputeOnEdit": true` when your slides are shaped by a provider from the form (lists split from text areas, page numbers, computed dates) and the template has no AI text. Then every edit (the Edit page saves automatically, and Claude's updates) runs the providers again, so the slides follow the edited fields. Without it, an edit redraws the saved values as they are, which keeps hand edits to fetched or AI-written values.
 
+**Switch on the proposal page.** Add a `switch` to show buttons on the proposal page that flip one value of the proposal, for example two decks built from the same answers:
+
+```json
+"switch": { "key": "deck", "label": "Deck", "options": [{ "label": "Reco", "value": "reco" }, { "label": "Conf call", "value": "conf-call" }] }
+```
+
+Choosing an option saves `deck` in the proposal's values and rebuilds the slides, like an edit, so text edited directly on the slides is replaced. A proposal that never switched is on the first option. The key is not a form field. Your provider or blueprint decides what each value shows: for example, a provider that leaves a section's list empty removes those slides. Keep the option labels short.
+
 ### blueprint.yaml
 
 One entry per section. A section renders one component, once or once per item of a list.
@@ -129,6 +137,19 @@ sections:
 Add `parse: json` to any of them when the list is typed or pasted as JSON text (for example in a textarea). The engine parses it first: a plain list, or an object holding the list under the collection's name (`{"programme": [...]}`). If the JSON is invalid, saving shows the error instead of silently showing no slides.
 
 `dependsOn` lists sections or providers that must run first.
+
+**Speaker notes (optional).** `speakerNote` gives each slide of the section a default note for the presenter view. It's Handlebars text, filled with the same data as the slide (`{{client-name}}`, or an item's fields on a `repeat` slide). Write one text, or one per language:
+
+```yaml
+  - id: brief
+    component: brief
+    source: manual
+    speakerNote:
+      fr: "Faire valider à voix haute : « Est-ce qu’on a bien compris, {{client-name}} ? »"
+      en: "Check out loud: “Have we understood you right, {{client-name}}?”"
+```
+
+The note is private: it never appears in the slides, the share link or the PDF. A note the presenter types replaces it; clearing that note brings the default back.
 
 ### form/*.json
 

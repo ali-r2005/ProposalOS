@@ -35,6 +35,8 @@ templates/<template-id>/
 ```
 `"recomputeOnEdit": true` (optional) makes every edit (the Edit page's autosave, the connector's `update_proposal`) re-run the template's providers, so values they compute from the form follow the edits. Use it when the slides are shaped by a provider and there is no AI text; without it, edits redraw the saved values as they are.
 
+`"switch": { "key": "deck", "label": "Deck", "options": [{ "label": "Reco", "value": "reco" }, …] }` (optional) shows buttons on the proposal page; choosing one saves `key` = value in the proposal's context (not a form field; a proposal without it is on the first option) and rebuilds the slides like an edit (hand edits on slides are replaced). Use it for variants of one deck built from the same answers, e.g. reco vs conf call; the provider gates sections by leaving their lists empty. Keep option labels short.
+
 `lang` is the language of the template's own content (labels, slide text, prompts) — not the app UI language. `plugins` lists file names in `plugins/` (no extension); omit or `[]` for none.
 
 ## blueprint.yaml
@@ -77,6 +79,8 @@ Expansion:
 - `parse: json` (with any strategy) — the collection may be JSON text, e.g. a textarea where people paste a list. It's parsed before expanding: a bare list, or `{"<collection>": [...]}`. Invalid JSON stops the build with a clear error. No provider needed.
 
 `dependsOn` lists section ids or provider names that must run first.
+
+`speakerNote` (optional) — the default presenter note for each slide of the section: Handlebars text rendered with that slide's data (plain text, not HTML-escaped). Either one string, or one per language code (`speakerNote: { fr: "…", en: "…" }`, falls back to the manifest's `lang`). Private: shown only in the presenter view, never in the slides, share link or PDF; a note the presenter types replaces it. Keys follow the slides (`<sectionId>#<n>`), so each repeated slide gets its own note.
 
 ## Context — what a component can read
 

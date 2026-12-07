@@ -60,3 +60,20 @@ export function render(htmlTemplate: string, data: BusinessContext): string {
   }
   return compiled(data);
 }
+
+/** Compiled plain-text templates (no HTML escaping), keyed by source. */
+const textCache = new Map<string, Handlebars.TemplateDelegate>();
+
+/**
+ * Render a Handlebars template as plain text: values are not HTML-escaped
+ * ("Smile & Co" stays as is). For text shown outside the slides' HTML, such
+ * as presenter notes. Same helpers as render().
+ */
+export function renderText(textTemplate: string, data: BusinessContext): string {
+  let compiled = textCache.get(textTemplate);
+  if (!compiled) {
+    compiled = Handlebars.compile(textTemplate, { noEscape: true });
+    textCache.set(textTemplate, compiled);
+  }
+  return compiled(data);
+}

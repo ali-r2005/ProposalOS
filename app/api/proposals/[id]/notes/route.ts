@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSpeakerNotes, setSpeakerNote } from "@/lib/proposal-store";
+import { getProposal, getSpeakerNotes, setSpeakerNote } from "@/lib/proposal-store";
+import { loadTemplate } from "@/lib/engine/core/template-loader";
+import { defaultSpeakerNotes } from "@/lib/engine/core/speaker-notes";
 import { requireAuth } from "@/lib/auth/context";
 import { toErrorResponse } from "@/lib/utils/error-handler";
 
@@ -8,8 +10,10 @@ const MAX_NOTE = 20_000;
 
 /**
  * GET /api/proposals/[id]/notes — the presenter's private notes,
- * `{ notes: { "<slideKey>": "text" } }`. Authenticated only: the public share
- * route never exposes them.
+ * `{ notes: { "<slideKey>": "text" }, defaults: { "<slideKey>": "text" } }`.
+ * `notes` are the ones typed by the presenter; `defaults` come from the
+ * template's `speakerNote`s and show where nothing was typed. Authenticated
+ * only: the public share route never exposes them.
  */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,10 +21,24 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     requireAuth(request);
     const notes = await getSpeakerNotes(id);
     if (!notes) return NextResponse.json({ error: "Proposal not found" }, { status: 404 });
-    return NextResponse.json({ notes });
+    return NextResponse.json({ notes, defaults: await templateNotes(id) });
   } catch (error) {
     const { message, status } = toErrorResponse(error);
     return NextResponse.json({ error: message }, { status });
+  }
+}
+
+/** The template's default notes for this proposal; none when the template
+ *  can't be loaded, so the presenter's own notes still show. */
+async function templateNotes(proposalId: string): Promise<Record<string, string>> {
+  try {
+    const proposal = await getProposal(proposalId);
+    if (!proposal) return {};
+    const template = await loadTemplate(proposal.templateId);
+    return defaultSpeakerNotes(template, proposal.context, proposal.lang);
+  } catch (error) {
+    console.warn(`Default speaker notes of proposal ${proposalId} failed:`, error);
+    return {};
   }
 }
 

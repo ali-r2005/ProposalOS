@@ -5,6 +5,14 @@ export interface Canvas {
   aspectRatio?: string;
 }
 
+export interface TemplateSwitch {
+  /** Context key the switch sets (not a form field). */
+  key: string;
+  /** Accessible name of the switch, e.g. "Deck". */
+  label?: string;
+  options: Array<{ label: string; value: string }>;
+}
+
 export interface TemplateManifest {
   id: string;
   name: string;
@@ -28,5 +36,10 @@ export interface TemplateManifest {
    *  the edited fields. For templates whose slides are computed from the form
    *  and have no AI text to lose; others keep hand edits to computed values. */
   recomputeOnEdit?: boolean;
+  /** A switch on the proposal page (e.g. two decks built from the same
+   *  answers): choosing an option saves `key` = its value in the proposal's
+   *  context and rebuilds the slides, like an edit. A proposal without the
+   *  value is on the first option. */
+  switch?: TemplateSwitch;
   canvas: Canvas;
 }

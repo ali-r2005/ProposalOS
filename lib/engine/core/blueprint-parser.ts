@@ -58,6 +58,17 @@ export function parseBlueprint(source: string): Blueprint {
       throw new EngineError(`Section "${s.id}" has invalid expansion parse "${String(expansion.parse)}" (expected json)`, 500);
     }
 
+    const note = s.speakerNote;
+    const noteIsMap =
+      note !== null && typeof note === "object" && !Array.isArray(note) &&
+      Object.values(note).every((value) => typeof value === "string");
+    if (note !== undefined && typeof note !== "string" && !noteIsMap) {
+      throw new EngineError(
+        `Section "${s.id}" has an invalid speakerNote (expected text, or one text per language code)`,
+        500
+      );
+    }
+
     return {
       id: s.id,
       component: s.component,
@@ -67,6 +78,7 @@ export function parseBlueprint(source: string): Blueprint {
       expansion: normaliseExpansion(s.expansion as BlueprintSection["expansion"]),
       dependsOn: Array.isArray(s.dependsOn) ? (s.dependsOn as string[]) : undefined,
       static: (s.static as Record<string, unknown>) ?? undefined,
+      speakerNote: note as BlueprintSection["speakerNote"],
     };
   });
 

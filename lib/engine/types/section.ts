@@ -30,4 +30,10 @@ export interface BlueprintSection {
   dependsOn?: string[];
   /** Inline static data (for `static` sources). */
   static?: Record<string, unknown>;
+  /** Default presenter note for each slide of this section: Handlebars text
+   *  rendered with the slide's data, either one text for every language or
+   *  one per language code (`{ fr: "…", en: "…" }`, falling back to the
+   *  template's default language). Private: only the presenter view sees it,
+   *  and a note the presenter types replaces it. */
+  speakerNote?: string | Record<string, string>;
 }

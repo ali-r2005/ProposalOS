@@ -7,6 +7,7 @@ import { useEditableProposalName } from "@/components/useProposalName";
 import ProposalNameField from "@/components/ProposalNameField";
 import ShareProposalModal from "./ShareProposalModal";
 import ProposalVersionsModal from "./ProposalVersionsModal";
+import ProposalSwitch from "./ProposalSwitch";
 import { useLocale } from "@/components/LocaleProvider";
 
 export default function ProposalPreview({ proposalId }: { proposalId: string }) {
@@ -17,7 +18,7 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
   const [exportError, setExportError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
-  /** Bumped when a version is restored, to reload the slides. */
+  /** Bumped when a version is restored or the switch changes, to reload the slides. */
   const [revision, setRevision] = useState(0);
 
   // Fetch the server-rendered PDF (headless Chrome) and trigger a file download.
@@ -52,6 +53,7 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
           <ProposalNameField proposal={proposalName} />
         </div>
         <div className="flex items-center gap-3">
+          <ProposalSwitch proposalId={proposalId} onSwitched={() => setRevision((n) => n + 1)} />
           <Link
             href={`/proposal/${proposalId}/present`}
             className="rounded-lg border border-[var(--app-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--app-accent)]"

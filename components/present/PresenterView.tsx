@@ -84,9 +84,11 @@ function useTimer() {
   return { elapsed, running, now, toggle, reset };
 }
 
-/** Speaker notes for a proposal: loaded once, saved per slide as you type. */
+/** Speaker notes for a proposal: loaded once, saved per slide as you type.
+ *  `defaults` are the template's notes, shown where nothing was typed. */
 function useSpeakerNotes(proposalId: string) {
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [defaults, setDefaults] = useState<Record<string, string>>({});
   const [loadFailed, setLoadFailed] = useState(false);
   const [status, setStatus] = useState<SaveStatus>("idle");
   const timers = useRef(new Map<string, number>());
@@ -94,8 +96,13 @@ function useSpeakerNotes(proposalId: string) {
 
   useEffect(() => {
     http
-      .get<{ notes?: Record<string, string> }>(`/api/proposals/${encodeURIComponent(proposalId)}/notes`)
-      .then(({ data }) => setNotes(data.notes ?? {}))
+      .get<{ notes?: Record<string, string>; defaults?: Record<string, string> }>(
+        `/api/proposals/${encodeURIComponent(proposalId)}/notes`
+      )
+      .then(({ data }) => {
+        setNotes(data.notes ?? {});
+        setDefaults(data.defaults ?? {});
+      })
       .catch(() => setLoadFailed(true));
   }, [proposalId]);
 
@@ -137,7 +144,7 @@ function useSpeakerNotes(proposalId: string) {
 
   useEffect(() => flush, [flush]);
 
-  return { notes, loadFailed, status, change, flush };
+  return { notes, defaults, loadFailed, status, change, flush };
 }
 
 /** How long a typed slide number waits for Enter. */
@@ -272,7 +279,7 @@ export default function PresenterView({ proposalId }: { proposalId: string }) {
     );
   }
 
-  const noteValue = current ? speaker.notes[current.key] ?? "" : "";
+  const noteValue = current ? speaker.notes[current.key] ?? speaker.defaults[current.key] ?? "" : "";
   const noteStatus: Record<SaveStatus, string> = {
     idle: t("present.notes.private"),
     saving: t("present.notes.saving"),
