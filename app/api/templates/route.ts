@@ -18,6 +18,7 @@ export async function GET(request: Request) {
       version: m.version,
       lang: m.lang,
       languages: templateLanguages(m),
+      source: m.source,
     }));
     return NextResponse.json(summaries);
   } catch (error) {

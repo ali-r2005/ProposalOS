@@ -61,4 +61,6 @@ export interface TemplateSummary {
   lang: string;
   /** Every content language the template can render (default first). */
   languages: string[];
+  /** Shared source the template is filled from (single-file templates). */
+  source?: string;
 }

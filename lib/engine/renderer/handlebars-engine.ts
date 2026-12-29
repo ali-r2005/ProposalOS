@@ -70,6 +70,23 @@ Handlebars.registerHelper("splitWords", (value: unknown) => toList(value, /[,\n]
 /** `{{#each (splitParagraphs description)}}` → text separated by blank lines. */
 Handlebars.registerHelper("splitParagraphs", (value: unknown) => toList(value, /\n\s*\n/));
 
+/** `{{#if (isLongerThan 2000 a b)}}`: true when the texts together have more
+ *  characters than that, to give a long text a smaller size. */
+Handlebars.registerHelper("isLongerThan", (max: unknown, ...args: unknown[]) => {
+  const texts = args.slice(0, -1).filter((value): value is string => typeof value === "string");
+  return texts.reduce((total, text) => total + text.length, 0) > toNumber(max);
+});
+
+/** `{{richText text}}` → typed text with its line breaks, and `**bold**` in bold.
+ *  Everything else is escaped, so the text can't add markup to the slide. */
+Handlebars.registerHelper("richText", (value: unknown) => {
+  if (typeof value !== "string" && typeof value !== "number") return "";
+  const html = Handlebars.escapeExpression(String(value).trim())
+    .replace(/\*\*(\S(?:.*?\S)?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\r?\n/g, "<br>");
+  return new Handlebars.SafeString(html);
+});
+
 /** `{{longDate day}}` → "18 novembre 2026", in the proposal's language. A value
  *  that isn't a `2026-11-18` date (typed text, a period) is shown as it is. */
 Handlebars.registerHelper("longDate", (value: unknown, options: Handlebars.HelperOptions) => {

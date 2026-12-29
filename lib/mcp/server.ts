@@ -101,6 +101,7 @@ function describeField(field: FormField): Record<string, unknown> {
     label: field.label,
     required: field.required,
     ...(field.placeholder ? { placeholder: field.placeholder } : {}),
+    ...(field.instructions ? { instructions: field.instructions } : {}),
     ...(field.options ? { options: field.options } : {}),
     ...(field.optionsFrom ? { optionsFrom: "dynamic — call get_field_options" } : {}),
     ...(field.min !== undefined ? { min: field.min } : {}),

@@ -7,6 +7,17 @@ export interface Provider {
   name: string;
   description: string;
   execute(context: Record<string, any>): Promise<Record<string, any>>;
+  /** Optional, for a source that reads one record at a time: the records a
+   *  person can pick from. `param` is the context key `execute` reads the
+   *  chosen id from. */
+  records?: ProviderRecords;
+}
+
+export interface ProviderRecords {
+  param: string;
+  /** What one record is called, shown to people (e.g. "CRM deal"). */
+  label: string;
+  list(): Promise<Array<{ id: string; label: string }>>;
 }
 
 /** Runtime guard so a malformed provider file fails loudly, not silently. */

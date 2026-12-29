@@ -21,6 +21,8 @@ export interface FormField {
   label: string;
   required: boolean;
   placeholder?: string;
+  /** How Claude should write the value when it is empty. */
+  instructions?: string;
   /** For `type: "file"` — the accepted file types (e.g. ".json,application/json"). */
   accept?: string;
   options?: Array<{ label: string; value: string }>;

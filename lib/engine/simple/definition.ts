@@ -37,10 +37,12 @@ const FIELD_TYPES = [
 
 const option = z.union([z.string().transform((value) => ({ label: value, value })), z.object({ label: z.string(), value: z.string() }).strict()]);
 
-/** A form field that may say where its value comes from. */
+/** A form field that may say where its value comes from, or how Claude writes it. */
 export interface SourcedField extends FormField {
   /** Path in the data of the template's `source`. */
   from?: string;
+  /** Instructions for Claude, for when the value is empty. */
+  claude?: string;
 }
 
 interface FieldInput {
@@ -50,6 +52,7 @@ interface FieldInput {
   required?: boolean;
   placeholder?: string;
   from?: string;
+  claude?: string;
   options?: Array<string | { label: string; value: string }>;
   max?: number;
   itemLabel?: string;
@@ -65,6 +68,8 @@ const field: z.ZodType<SourcedField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
       required: z.boolean().default(false),
       placeholder: z.string().optional(),
       from: z.string().regex(SOURCE_PATH, "write the name of a source value, for example client or custom_destination").optional(),
+      /** How Claude should write this value when nobody gave it. */
+      claude: z.string().min(1).optional(),
       options: z.array(option).optional(),
       max: z.number().int().positive().optional(),
       itemLabel: z.string().optional(),
@@ -75,7 +80,7 @@ const field: z.ZodType<SourcedField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
     .refine((f) => f.max === undefined || f.type.endsWith("-list") || f.type === "multi-select", "`max` only works on lists")
     .refine((f) => f.type !== "record-list" || Boolean(f.itemFields?.length), "a record-list needs `itemFields`")
     .refine((f) => !f.type.endsWith("select") || Boolean(f.options?.length), "a select needs `options`")
-    .refine((f) => !f.itemFields?.some((item) => "from" in item && item.from), "`from` goes on the list itself, not on its `itemFields`")
+    .refine((f) => !f.itemFields?.some((item: SourcedField) => item.from || item.claude), "`from` and `claude` go on the list itself, not on its `itemFields`")
 );
 
 /** One text for every language, or one per language code. */

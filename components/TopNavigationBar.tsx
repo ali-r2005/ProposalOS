@@ -19,6 +19,7 @@ export default function TopNavigationBar() {
     { href: '/history', label: t('nav.history') },
     { href: '/stats', label: t('nav.stats') },
     { href: '/admin/settings', label: t('nav.settings') },
+    { href: '/test', label: t('nav.test'), test: true },
   ];
 
   async function handleLogout() {
@@ -45,7 +46,7 @@ export default function TopNavigationBar() {
                     active
                       ? 'bg-[var(--app-accent)] text-white'
                       : 'text-[var(--app-muted)] hover:text-[var(--app-text)]'
-                  }`}
+                  } ${link.test ? 'border-2 border-dashed border-amber-500' : ''}`}
                 >
                   {link.label}
                 </Link>

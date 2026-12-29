@@ -18,7 +18,7 @@ function stepTitle(slide: SlideDefinition): string {
 function formSteps(slides: SlideDefinition[]): FormGroup[] {
   return slides.flatMap((slide) =>
     slide.form
-      ? [{ id: slide.id, title: stepTitle(slide), description: slide.form.description, fields: slide.form.fields.map(({ from: _from, ...field }) => field) }]
+      ? [{ id: slide.id, title: stepTitle(slide), description: slide.form.description, fields: slide.form.fields.map(({ from: _from, claude, ...field }) => (claude ? { ...field, instructions: claude } : field)) }]
       : []
   );
 }
@@ -78,6 +78,7 @@ function toLoadedTemplate(
       lang: definition.languages[0],
       languages: definition.languages,
       plugins: definition.source ? [PREFILL_PLUGIN] : [],
+      source: definition.source,
       // Nothing is fetched or written by AI at render time, so there is no
       // hand-corrected value to protect when the form changes.
       recomputeOnEdit: true,

@@ -459,9 +459,11 @@ slides:
 - **`when: <field>`** leaves a slide out when that field is empty.
 - **On a `repeat` slide**, read the item's values as `{{item.<key>}}`. A plain `{{key}}` is the form's value.
 - **Brand** (`shared/brands/<name>/`): `brand.yaml` has the colours and fonts (`tokens`, `fontUrls`) and the ready-made `slides`; `assets/` has the images, used as `assets/<file>`. A template's own `assets/` folder is optional and wins.
-- **`from: <name>`** connects a field to the template's `source`. With `crm-deal`, the name is any field of the CRM deal (`custom_destination`), or `owner-name` (the salesperson) or `activities`. A field the deal leaves empty stays empty, and so does a misspelled name.
+- **`from: <name>`** connects a field to the template's `source`. With `crm-deal`, the name is any field of the CRM deal (`custom_destination`), or a ready-made value: `owner-name` (the salesperson), `activities`, `programme` (one row per day) or `brief` (what the client asked for). A field the deal leaves empty stays empty, and so does a misspelled name.
+- **`claude: <instructions>`** tells Claude how to write a field that is still empty. Any other empty field, Claude asks the person for.
+- **Try it** on the app's TEST page (`/test`): pick a deal and see the slides. Nothing is saved.
 - **Sources** (`shared/sources/*.ts`) are written by a developer, as `export const provider`. Values returned under `keep` are always saved with the proposal.
-- **Helpers** that replace small providers, on top of the ones above: `(isEqual a b)`, `(listSize list)`, `(splitWords text)`, `(splitParagraphs text)`, and `{{longDate day}}` (`2026-11-18` shown as "18 novembre 2026", in the proposal's language).
+- **Helpers** that replace small providers, on top of the ones above: `(isEqual a b)`, `(listSize list)`, `(splitWords text)`, `(splitParagraphs text)`, `(isLongerThan 2000 text)` (to make a long text smaller), `{{richText text}}` (line breaks and `**bold**`) and `{{longDate day}}` (`2026-11-18` shown as "18 novembre 2026", in the proposal's language).
 - The slide rules above still apply. `npm run preview:check` also reports a value no field provides, a missing translation and forbidden markup.
 
 ---
