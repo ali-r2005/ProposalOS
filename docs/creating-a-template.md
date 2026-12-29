@@ -433,9 +433,7 @@ A simpler format, being tried next to the folder format above. Folder templates 
 name: Wedding proposal
 languages: [fr, en]          # default first
 brand: team-building         # a folder in templates/shared/brands/
-prefill:                     # optional: fill the form from a shared source
-  source: crm-deal           # templates/shared/sources/crm-deal.ts
-  values: { client-name: client }     # form key: name in the source's data
+source: crm-deal             # optional: where `from:` reads (templates/shared/sources/crm-deal.ts)
 guide: |                     # optional: instructions for Claude (claude-guide.md)
   Ask for the date first.
 sample: { client-name: EXIA }         # example values shown by the preview
@@ -449,6 +447,7 @@ slides:
           label: Venues
           type: record-list
           itemFields: [{ key: name, label: Name, required: true }]
+        - { key: city, label: City, from: custom_destination }   # filled from the CRM deal
     text: { title: { fr: Le lieu, en: The venue } }   # {{t.title}}, on this slide only
     note: "Ask if they know {{item.name}}"            # optional presenter note
     html: |
@@ -460,8 +459,9 @@ slides:
 - **`when: <field>`** leaves a slide out when that field is empty.
 - **On a `repeat` slide**, read the item's values as `{{item.<key>}}`. A plain `{{key}}` is the form's value.
 - **Brand** (`shared/brands/<name>/`): `brand.yaml` has the colours and fonts (`tokens`, `fontUrls`) and the ready-made `slides`; `assets/` has the images, used as `assets/<file>`. A template's own `assets/` folder is optional and wins.
+- **`from: <name>`** connects a field to the template's `source`. With `crm-deal`, the name is any field of the CRM deal (`custom_destination`), or `owner-name` (the salesperson) or `activities`. A field the deal leaves empty stays empty, and so does a misspelled name.
 - **Sources** (`shared/sources/*.ts`) are written by a developer, as `export const provider`. Values returned under `keep` are always saved with the proposal.
-- **Helpers** that replace small providers, on top of the ones above: `(isEqual a b)`, `(listSize list)`, `(splitWords text)`, `(splitParagraphs text)`.
+- **Helpers** that replace small providers, on top of the ones above: `(isEqual a b)`, `(listSize list)`, `(splitWords text)`, `(splitParagraphs text)`, and `{{longDate day}}` (`2026-11-18` shown as "18 novembre 2026", in the proposal's language).
 - The slide rules above still apply. `npm run preview:check` also reports a value no field provides, a missing translation and forbidden markup.
 
 ---

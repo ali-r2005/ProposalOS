@@ -70,6 +70,20 @@ Handlebars.registerHelper("splitWords", (value: unknown) => toList(value, /[,\n]
 /** `{{#each (splitParagraphs description)}}` → text separated by blank lines. */
 Handlebars.registerHelper("splitParagraphs", (value: unknown) => toList(value, /\n\s*\n/));
 
+/** `{{longDate day}}` → "18 novembre 2026", in the proposal's language. A value
+ *  that isn't a `2026-11-18` date (typed text, a period) is shown as it is. */
+Handlebars.registerHelper("longDate", (value: unknown, options: Handlebars.HelperOptions) => {
+  const day = typeof value === "string" ? /^(\d{4}-\d{2}-\d{2})(?:[T ].*)?$/.exec(value.trim())?.[1] : undefined;
+  const date = day ? new Date(`${day}T00:00:00Z`) : null;
+  if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) return value ?? "";
+  const root = options.data?.root as { lang?: unknown } | undefined;
+  const lang = typeof root?.lang === "string" ? root.lang : "en";
+  // Plain "en" is American ("November 18, 2026"); day first everywhere else.
+  const text = new Intl.DateTimeFormat(lang === "en" ? "en-GB" : lang, { dateStyle: "long", timeZone: "UTC" }).format(date);
+  // French writes the first of the month "1er", which Intl doesn't.
+  return lang.startsWith("fr") ? text.replace(/^1 /, "1er ") : text;
+});
+
 /**
  * Compile (once) and render a Handlebars template string with the given data.
  * Built-in helpers plus the generic ones registered above.

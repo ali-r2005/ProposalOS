@@ -1,6 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
-import type { FormGroup, I18nDictionary, LoadedTemplate } from "@/lib/engine/types";
+import type { FormGroup, I18nDictionary, InlineTemplate, LoadedTemplate } from "@/lib/engine/types";
 import { parseYaml } from "@/lib/utils/yaml-parser";
 import { parseBrand, parseTemplate, type BrandDefinition, type SlideDefinition, type TemplateDefinition } from "./definition";
 import { PREFILL_PLUGIN } from "./prefill";
@@ -18,9 +18,19 @@ function stepTitle(slide: SlideDefinition): string {
 function formSteps(slides: SlideDefinition[]): FormGroup[] {
   return slides.flatMap((slide) =>
     slide.form
-      ? [{ id: slide.id, title: stepTitle(slide), description: slide.form.description, fields: slide.form.fields }]
+      ? [{ id: slide.id, title: stepTitle(slide), description: slide.form.description, fields: slide.form.fields.map(({ from: _from, ...field }) => field) }]
       : []
   );
+}
+
+/** Which source value fills which field, gathered from the fields' `from`. */
+function prefill(definition: TemplateDefinition): InlineTemplate["prefill"] {
+  if (!definition.source) return undefined;
+  const fields = definition.slides.flatMap((slide) => slide.form?.fields ?? []);
+  return {
+    source: definition.source,
+    values: Object.fromEntries(fields.flatMap((field) => (field.from ? [[field.key, field.from]] : []))),
+  };
 }
 
 /** Each slide's text as `{ <slide id>: { <key>: text } }`, per language. */
@@ -67,7 +77,7 @@ function toLoadedTemplate(
       version: "1.0.0",
       lang: definition.languages[0],
       languages: definition.languages,
-      plugins: definition.prefill ? [PREFILL_PLUGIN] : [],
+      plugins: definition.source ? [PREFILL_PLUGIN] : [],
       // Nothing is fetched or written by AI at render time, so there is no
       // hand-corrected value to protect when the form changes.
       recomputeOnEdit: true,
@@ -101,7 +111,7 @@ function toLoadedTemplate(
     inline: {
       components: Object.fromEntries(definition.slides.map((slide) => [slide.id, slide.html])),
       forms: formSteps(definition.slides),
-      prefill: definition.prefill,
+      prefill: prefill(definition),
       guide: definition.guide,
       sample: definition.sample,
       brandAssetsDir: path.join(sharedDir, "brands", definition.brand, "assets"),

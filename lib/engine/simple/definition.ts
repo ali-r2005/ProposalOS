@@ -15,6 +15,10 @@ import type { FormField } from "@/lib/engine/types";
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const name = z.string().regex(NAME, "use lowercase letters, digits and dashes");
 
+/** Where a value sits in a source's data: `a.b.c`. Letters of any alphabet,
+ *  since the names belong to the outside system. */
+const SOURCE_PATH = /^[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*$/u;
+
 /** Names a field can't take: context keys the engine sets itself, and the
  *  Handlebars helpers, which would hide the field's value. */
 const RESERVED_KEYS = ["lang", "t", "item", "items", "index", "add", "times", "limit", "if", "unless", "each", "with", "lookup", "log"];
@@ -33,19 +37,26 @@ const FIELD_TYPES = [
 
 const option = z.union([z.string().transform((value) => ({ label: value, value })), z.object({ label: z.string(), value: z.string() }).strict()]);
 
+/** A form field that may say where its value comes from. */
+export interface SourcedField extends FormField {
+  /** Path in the data of the template's `source`. */
+  from?: string;
+}
+
 interface FieldInput {
   key: string;
   label: string;
   type?: (typeof FIELD_TYPES)[number];
   required?: boolean;
   placeholder?: string;
+  from?: string;
   options?: Array<string | { label: string; value: string }>;
   max?: number;
   itemLabel?: string;
   itemFields?: FieldInput[];
 }
 
-const field: z.ZodType<FormField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
+const field: z.ZodType<SourcedField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
   z
     .object({
       key: name.refine((key) => !RESERVED_KEYS.includes(key), "is a reserved name"),
@@ -53,6 +64,7 @@ const field: z.ZodType<FormField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
       type: z.enum(FIELD_TYPES).default("text"),
       required: z.boolean().default(false),
       placeholder: z.string().optional(),
+      from: z.string().regex(SOURCE_PATH, "write the name of a source value, for example client or custom_destination").optional(),
       options: z.array(option).optional(),
       max: z.number().int().positive().optional(),
       itemLabel: z.string().optional(),
@@ -63,6 +75,7 @@ const field: z.ZodType<FormField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
     .refine((f) => f.max === undefined || f.type.endsWith("-list") || f.type === "multi-select", "`max` only works on lists")
     .refine((f) => f.type !== "record-list" || Boolean(f.itemFields?.length), "a record-list needs `itemFields`")
     .refine((f) => !f.type.endsWith("select") || Boolean(f.options?.length), "a select needs `options`")
+    .refine((f) => !f.itemFields?.some((item) => "from" in item && item.from), "`from` goes on the list itself, not on its `itemFields`")
 );
 
 /** One text for every language, or one per language code. */
@@ -97,8 +110,8 @@ export const templateDefinition = z
     /** Content languages, default first. */
     languages: z.array(z.string()).min(1),
     brand: name,
-    /** Fills the form from a shared source: form key -> path in its data. */
-    prefill: z.object({ source: name, values: z.record(z.string()) }).strict().optional(),
+    /** The shared source the fields' `from` lines read. */
+    source: name.optional(),
     /** Instructions for Claude when it fills this template. */
     guide: z.string().optional(),
     /** Example form values, shown by the preview. */
@@ -163,12 +176,13 @@ export function parseTemplate(raw: unknown, brand: BrandDefinition): TemplateDef
   });
 
   const slideIds = new Set<string>();
-  const fields = new Map<string, FormField>();
+  const fields = new Map<string, SourcedField>();
   for (const s of slides) {
     if (slideIds.has(s.id)) issues.push(`slide "${s.id}" appears twice`);
     slideIds.add(s.id);
     for (const f of s.form?.fields ?? []) {
       if (fields.has(f.key)) issues.push(`slide "${s.id}": the field "${f.key}" is already asked on another slide (just use {{${f.key}}} here)`);
+      if (f.from && !result.data.source) issues.push(`slide "${s.id}": the field "${f.key}" has \`from\`, so the template needs a \`source\` (for example crm-deal)`);
       fields.set(f.key, f);
     }
   }
@@ -180,9 +194,6 @@ export function parseTemplate(raw: unknown, brand: BrandDefinition): TemplateDef
     for (const [key, text] of Object.entries(s.text ?? {})) {
       if (typeof text !== "string" && !(defaultLanguage in text)) issues.push(`slide "${s.id}": the text "${key}" is missing in "${defaultLanguage}"`);
     }
-  }
-  for (const key of Object.keys(result.data.prefill?.values ?? {})) {
-    if (!fields.has(key)) issues.push(`prefill: no field is named "${key}"`);
   }
   if (issues.length) fail("template.yaml", issues);
   return { ...result.data, slides };
