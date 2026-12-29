@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import path from "path";
 import { promises as fs } from "fs";
-import { templatesRoot } from "@/lib/engine/core/template-loader";
+import { loadTemplate, templatesRoot } from "@/lib/engine/core/template-loader";
 
 const MIME: Record<string, string> = {
   ".png": "image/png",
@@ -16,6 +16,17 @@ const MIME: Record<string, string> = {
   ".otf": "font/otf",
   ".ttf": "font/ttf",
 };
+
+/** The template's own file or, for a single-file template, its brand's. */
+async function readAsset(id: string, assetsDir: string, segments: string[]): Promise<Buffer> {
+  try {
+    return await fs.readFile(path.join(assetsDir, ...segments));
+  } catch (error) {
+    const brandDir = (await loadTemplate(id)).inline?.brandAssetsDir;
+    if (!brandDir) throw error;
+    return fs.readFile(path.join(brandDir, ...segments));
+  }
+}
 
 /**
  * GET /api/templates/[id]/assets/[...path]
@@ -33,16 +44,15 @@ export async function GET(
   }
 
   const assetsDir = path.join(templatesRoot(), id, "assets");
-  const filePath = path.join(assetsDir, ...segments);
 
   // Ensure the resolved path stays inside the template's assets directory.
-  if (!path.resolve(filePath).startsWith(path.resolve(assetsDir))) {
+  if (!path.resolve(assetsDir, ...segments).startsWith(path.resolve(assetsDir))) {
     return NextResponse.json({ error: "Invalid path" }, { status: 400 });
   }
 
   try {
-    const data = await fs.readFile(filePath);
-    const ext = path.extname(filePath).toLowerCase();
+    const data = await readAsset(id, assetsDir, segments);
+    const ext = path.extname(segments[segments.length - 1]).toLowerCase();
     return new NextResponse(new Uint8Array(data), {
       status: 200,
       headers: {

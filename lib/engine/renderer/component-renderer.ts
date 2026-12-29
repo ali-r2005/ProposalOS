@@ -23,6 +23,9 @@ export async function loadComponent(
   template: LoadedTemplate,
   componentId: string
 ): Promise<LoadedComponent> {
+  const inlineHtml = template.inline?.components[componentId];
+  if (inlineHtml !== undefined) return { id: componentId, html: inlineHtml };
+
   const cacheKey = `${template.id}:${componentId}`;
   const cached = componentCache.get(cacheKey);
   if (cached && process.env.NODE_ENV === "production") return cached;

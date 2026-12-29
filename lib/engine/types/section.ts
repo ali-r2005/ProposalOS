@@ -30,6 +30,9 @@ export interface BlueprintSection {
   dependsOn?: string[];
   /** Inline static data (for `static` sources). */
   static?: Record<string, unknown>;
+  /** When set, the section's slides read only this part of the dictionary as
+   *  `t`, so each slide's text keys are its own. */
+  textScope?: string;
   /** Default presenter note for each slide of this section: Handlebars text
    *  rendered with the slide's data, either one text for every language or
    *  one per language code (`{ fr: "…", en: "…" }`, falling back to the

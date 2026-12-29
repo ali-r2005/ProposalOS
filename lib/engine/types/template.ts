@@ -1,5 +1,6 @@
 import type { TemplateManifest } from "./manifest";
 import type { Blueprint } from "./blueprint";
+import type { FormGroup } from "./context";
 
 /** Absolute paths to a template's well-known sub-directories/files.
  *  Anything that may be absent is nullable so the engine can degrade
@@ -18,6 +19,21 @@ export interface TemplatePaths {
   dbDir: string | null;
 }
 
+/** What a single-file template (`template.yaml`) carries in the file itself,
+ *  where a folder template has separate files. */
+export interface InlineTemplate {
+  /** Slide HTML by component id. */
+  components: Record<string, string>;
+  forms: FormGroup[];
+  /** Form key -> path in the data of a shared source. */
+  prefill?: { source: string; values: Record<string, string> };
+  guide?: string;
+  /** Example form values, for the preview. */
+  sample: Record<string, unknown>;
+  /** Images of the template's brand, used when the template has no such file. */
+  brandAssetsDir: string;
+}
+
 /** A fully loaded template: metadata, plan, paths and theme. */
 export interface LoadedTemplate {
   id: string;
@@ -27,6 +43,8 @@ export interface LoadedTemplate {
   tokensCss: string;
   /** Parsed `i18n/<lang>.json` dictionaries, keyed by language code. */
   i18n: Record<string, I18nDictionary>;
+  /** Set for single-file templates only. */
+  inline?: InlineTemplate;
 }
 
 /** One language's static text, as nested key/value objects. Never inspected by

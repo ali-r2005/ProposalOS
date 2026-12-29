@@ -425,6 +425,47 @@ To preview a language, use the language menu in the preview toolbar, or add `?la
 
 ---
 
+## Single-file templates (trial)
+
+A simpler format, being tried next to the folder format above. Folder templates keep working unchanged. The whole template is one `template.yaml`, with no code. See `templates/team-building-simple/`.
+
+```yaml
+name: Wedding proposal
+languages: [fr, en]          # default first
+brand: team-building         # a folder in templates/shared/brands/
+prefill:                     # optional: fill the form from a shared source
+  source: crm-deal           # templates/shared/sources/crm-deal.ts
+  values: { client-name: client }     # form key: name in the source's data
+guide: |                     # optional: instructions for Claude (claude-guide.md)
+  Ask for the date first.
+sample: { client-name: EXIA }         # example values shown by the preview
+slides:
+  - id: venue
+    repeat: venues           # optional: one slide per item of a list field
+    form:                    # optional: the form step this slide adds
+      title: Venues
+      fields:
+        - key: venues
+          label: Venues
+          type: record-list
+          itemFields: [{ key: name, label: Name, required: true }]
+    text: { title: { fr: Le lieu, en: The venue } }   # {{t.title}}, on this slide only
+    note: "Ask if they know {{item.name}}"            # optional presenter note
+    html: |
+      <div class="slide relative w-[1920px] h-[1080px] …">{{t.title}} {{item.name}}</div>
+  - use: contact-details     # a ready-made slide from the brand
+```
+
+- **Fields** are asked once, on one slide, and can be read on every slide.
+- **`when: <field>`** leaves a slide out when that field is empty.
+- **On a `repeat` slide**, read the item's values as `{{item.<key>}}`. A plain `{{key}}` is the form's value.
+- **Brand** (`shared/brands/<name>/`): `brand.yaml` has the colours and fonts (`tokens`, `fontUrls`) and the ready-made `slides`; `assets/` has the images, used as `assets/<file>`. A template's own `assets/` folder is optional and wins.
+- **Sources** (`shared/sources/*.ts`) are written by a developer, as `export const provider`. Values returned under `keep` are always saved with the proposal.
+- **Helpers** that replace small providers, on top of the ones above: `(isEqual a b)`, `(listSize list)`, `(splitWords text)`, `(splitParagraphs text)`.
+- The slide rules above still apply. `npm run preview:check` also reports a value no field provides, a missing translation and forbidden markup.
+
+---
+
 ## Building with Claude
 
 The `proposal-template` skill (in `.claude/skills/proposal-template/`) follows this guide for you.

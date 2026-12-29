@@ -1,0 +1,139 @@
+import { promises as fs } from "fs";
+import path from "path";
+import type { FormGroup, I18nDictionary, LoadedTemplate } from "@/lib/engine/types";
+import { parseYaml } from "@/lib/utils/yaml-parser";
+import { parseBrand, parseTemplate, type BrandDefinition, type SlideDefinition, type TemplateDefinition } from "./definition";
+import { PREFILL_PLUGIN } from "./prefill";
+
+/** The one file of a single-file template. */
+export const DEFINITION_FILE = "template.yaml";
+
+/** Brands and data sources used by several templates, next to them on disk. */
+const SHARED_DIR = "shared";
+
+function stepTitle(slide: SlideDefinition): string {
+  return slide.form?.title ?? slide.id.charAt(0).toUpperCase() + slide.id.slice(1).replace(/-/g, " ");
+}
+
+function formSteps(slides: SlideDefinition[]): FormGroup[] {
+  return slides.flatMap((slide) =>
+    slide.form
+      ? [{ id: slide.id, title: stepTitle(slide), description: slide.form.description, fields: slide.form.fields }]
+      : []
+  );
+}
+
+/** Each slide's text as `{ <slide id>: { <key>: text } }`, per language. */
+function dictionaries(definition: TemplateDefinition): Record<string, I18nDictionary> {
+  const result: Record<string, I18nDictionary> = {};
+  for (const lang of definition.languages) {
+    const dictionary: I18nDictionary = {};
+    for (const slide of definition.slides) {
+      const texts = Object.entries(slide.text ?? {}).flatMap(([key, text]) => {
+        const value = typeof text === "string" ? text : text[lang];
+        return value === undefined ? [] : [[key, value] as const];
+      });
+      dictionary[slide.id] = Object.fromEntries(texts);
+    }
+    result[lang] = dictionary;
+  }
+  return result;
+}
+
+function tokensCss(brand: BrandDefinition): string {
+  const imports = brand.fontUrls.map((url) => `@import url("${url}");`);
+  const variables = Object.entries(brand.tokens).map(([token, value]) => `  --${token}: ${value};`);
+  return [...imports, ":root {", ...variables, "}"].join("\n");
+}
+
+/**
+ * Turn a parsed definition into the same LoadedTemplate a folder template
+ * gives, so the rest of the engine treats both alike. `root` and `sharedDir`
+ * only say where images and shared sources are.
+ */
+function toLoadedTemplate(
+  id: string,
+  root: string,
+  sharedDir: string,
+  definition: TemplateDefinition,
+  brand: BrandDefinition
+): LoadedTemplate {
+  return {
+    id,
+    manifest: {
+      id,
+      name: definition.name,
+      description: definition.description,
+      version: "1.0.0",
+      lang: definition.languages[0],
+      languages: definition.languages,
+      plugins: definition.prefill ? [PREFILL_PLUGIN] : [],
+      // Nothing is fetched or written by AI at render time, so there is no
+      // hand-corrected value to protect when the form changes.
+      recomputeOnEdit: true,
+      canvas: { width: 1920, height: 1080, aspectRatio: "16:9" },
+    },
+    blueprint: {
+      sections: definition.slides.map((slide) => ({
+        id: slide.id,
+        component: slide.id,
+        source: "manual",
+        expansion: slide.repeat
+          ? { strategy: "repeat", collection: slide.repeat }
+          : { strategy: "single", collection: slide.when },
+        textScope: slide.id,
+        speakerNote: slide.note,
+      })),
+    },
+    paths: {
+      root,
+      formsDir: null,
+      componentsDir: null,
+      providersDir: path.join(sharedDir, "sources"),
+      promptsDir: null,
+      assetsDir: path.join(root, "assets"),
+      tokensCss: null,
+      i18nDir: null,
+      dbDir: null,
+    },
+    tokensCss: tokensCss(brand),
+    i18n: dictionaries(definition),
+    inline: {
+      components: Object.fromEntries(definition.slides.map((slide) => [slide.id, slide.html])),
+      forms: formSteps(definition.slides),
+      prefill: definition.prefill,
+      guide: definition.guide,
+      sample: definition.sample,
+      brandAssetsDir: path.join(sharedDir, "brands", definition.brand, "assets"),
+    },
+  };
+}
+
+async function readYaml(file: string): Promise<unknown> {
+  const source = await fs.readFile(file, "utf-8");
+  try {
+    return parseYaml(source);
+  } catch (error) {
+    throw new Error(`${path.basename(file)} is not valid YAML: ${(error as Error).message}`);
+  }
+}
+
+/** Load `template.yaml` and its brand. Throws an Error listing what's wrong. */
+export async function loadSimpleTemplate(id: string, root: string): Promise<LoadedTemplate> {
+  const raw = await readYaml(path.join(root, DEFINITION_FILE));
+  const brandName = (raw as { brand?: unknown } | null)?.brand;
+  if (typeof brandName !== "string" || !/^[a-z0-9-]+$/.test(brandName)) {
+    throw new Error("template.yaml needs a `brand` (the name of a folder in shared/brands)");
+  }
+
+  const sharedDir = path.join(path.dirname(root), SHARED_DIR);
+  let rawBrand: unknown;
+  try {
+    rawBrand = await readYaml(path.join(sharedDir, "brands", brandName, "brand.yaml"));
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    throw missing ? new Error(`Unknown brand "${brandName}"`) : error;
+  }
+  const brand = parseBrand(rawBrand);
+  return toLoadedTemplate(id, root, sharedDir, parseTemplate(raw, brand), brand);
+}

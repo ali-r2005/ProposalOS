@@ -61,9 +61,10 @@ function normaliseGroup(fileId: string, raw: unknown): FormGroup | null {
  * Load EVERY `*.json` file from the template's forms directory and return them
  * as an ordered array of form groups — one wizard step each. This is the
  * "forms load from multiple JSON files" contract, kept agnostic to how many
- * files a template ships.
+ * files a template ships. A single-file template carries its steps itself.
  */
 export async function loadForms(template: LoadedTemplate): Promise<FormGroup[]> {
+  if (template.inline) return template.inline.forms;
   if (!template.paths.formsDir) {
     throw new EngineError(`Template "${template.id}" has no forms directory`, 404);
   }

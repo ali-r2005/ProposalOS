@@ -3,7 +3,8 @@ import path from "path";
 import type { LoadedTemplate, TemplateManifest, TemplatePaths } from "@/lib/engine/types";
 import { parseBlueprint } from "./blueprint-parser";
 import { loadDictionaries, templateLanguages } from "@/lib/engine/i18n/language";
-import { EngineError, devLog } from "@/lib/utils/error-handler";
+import { DEFINITION_FILE, loadSimpleTemplate } from "@/lib/engine/simple/load";
+import { EngineError, devLog, devWarn } from "@/lib/utils/error-handler";
 
 /** Root directory that holds all templates. Never hardcode a template id. */
 export function templatesRoot(): string {
@@ -71,6 +72,17 @@ export async function loadTemplate(templateId: string): Promise<LoadedTemplate> 
     throw new EngineError(`Template not found: "${templateId}"`, 404);
   }
 
+  if (await exists(path.join(root, DEFINITION_FILE))) {
+    let simple: LoadedTemplate;
+    try {
+      simple = await loadSimpleTemplate(templateId, root);
+    } catch (error) {
+      throw new EngineError(`Template "${templateId}": ${(error as Error).message}`, 500);
+    }
+    cache.set(templateId, simple);
+    return simple;
+  }
+
   const manifestPath = path.join(root, "manifest.json");
   if (!(await exists(manifestPath))) {
     throw new EngineError(`Template "${templateId}" is missing manifest.json`, 500);
@@ -107,7 +119,7 @@ export async function loadTemplate(templateId: string): Promise<LoadedTemplate> 
   return template;
 }
 
-/** List every template directory that contains a manifest.json. */
+/** List every template: a directory with a manifest.json or a template.yaml. */
 export async function listTemplates(): Promise<TemplateManifest[]> {
   const root = templatesRoot();
   if (!(await exists(root))) return [];
@@ -117,6 +129,14 @@ export async function listTemplates(): Promise<TemplateManifest[]> {
 
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
+    if (await exists(path.join(root, entry.name, DEFINITION_FILE))) {
+      try {
+        manifests.push((await loadTemplate(entry.name)).manifest);
+      } catch (error) {
+        devWarn(`Skipping template "${entry.name}":`, (error as Error).message);
+      }
+      continue;
+    }
     const manifestPath = path.join(root, entry.name, "manifest.json");
     if (!(await exists(manifestPath))) continue;
     try {

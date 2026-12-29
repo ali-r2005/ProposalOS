@@ -1,5 +1,6 @@
 import type { BlueprintSection, BusinessContext, ExpansionConfig } from "@/lib/engine/types";
 import { normaliseExpansion } from "@/lib/engine/core/blueprint-parser";
+import { I18N_KEY } from "@/lib/engine/i18n/language";
 import { EngineError } from "@/lib/utils/error-handler";
 import { expandSingle } from "./single";
 import { expandRepeat } from "./repeat";
@@ -39,11 +40,25 @@ function withParsedCollection(
   return { ...context, [key]: parsed };
 }
 
+/** `textScope`: narrow the dictionary to the section's own part. */
+function withScopedText(section: BlueprintSection, slides: BusinessContext[]): BusinessContext[] {
+  const scope = section.textScope;
+  if (!scope) return slides;
+  return slides.map((slide) => {
+    const dictionary = slide[I18N_KEY] as Record<string, unknown> | undefined;
+    return { ...slide, [I18N_KEY]: dictionary?.[scope] ?? {} };
+  });
+}
+
 /**
  * Turn one section + the context into the list of slide-data objects to render.
  * Strategy is data-driven; the engine never hardcodes counts.
  */
 export function expand(section: BlueprintSection, context: BusinessContext): BusinessContext[] {
+  return withScopedText(section, expandSection(section, context));
+}
+
+function expandSection(section: BlueprintSection, context: BusinessContext): BusinessContext[] {
   const config = normaliseExpansion(section.expansion);
   const data = withParsedCollection(section, context, config);
   switch (config.strategy) {

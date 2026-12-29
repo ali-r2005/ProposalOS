@@ -3,6 +3,7 @@ import { promises as fs } from "fs";
 import { pathToFileURL } from "url";
 import type { LoadedTemplate } from "@/lib/engine/types";
 import { isPlugin, type Plugin, type PluginTrigger } from "./plugin-interface";
+import { prefillPlugin } from "@/lib/engine/simple/prefill";
 import { EngineError, devWarn } from "@/lib/utils/error-handler";
 
 /**
@@ -30,6 +31,11 @@ async function exists(target: string): Promise<boolean> {
  * `plugin` object. Custom form-fill logic lives entirely in these files.
  */
 export async function loadPlugin(template: LoadedTemplate, name: string): Promise<Plugin> {
+  if (template.inline) {
+    const plugin = prefillPlugin(template);
+    if (plugin?.name === name) return plugin;
+    throw new EngineError(`Plugin "${name}" not found in template "${template.id}"`, 404);
+  }
   if (name.includes("..") || name.includes("/")) {
     throw new EngineError(`Invalid plugin name: "${name}"`, 400);
   }

@@ -7,9 +7,12 @@
 // Static text from i18n/<lang>.json (`{{t.…}}`) is shown for real, in the
 // default language or the one picked with ?lang= (or the toolbar).
 //
+// Single-file templates (template.yaml) are shown with their `sample` values.
+//
 //   npm run preview                         → list templates
 //   npm run preview -- <template-id>        → preview one, live reload on save
 //   npm run preview:check -- <template-id>  → validate (exit 1 on errors)
+import "./engine-imports.mjs";
 import http from "node:http";
 import path from "node:path";
 import { existsSync, watch, promises as fs } from "node:fs";
@@ -302,7 +305,35 @@ function renderSlide(c, i18n) {
   }
 }
 
-async function buildPreview(templateId) {
+/**
+ * A single-file template (template.yaml) is rendered by the engine itself with
+ * its `sample` values, so the preview shows what a real proposal will look like.
+ */
+async function buildSimplePreview(templateId, focus) {
+  const { loadTemplate } = await import("../lib/engine/core/template-loader.ts");
+  const { renderFromContext } = await import("../lib/engine/core/pipeline.ts");
+  const { checkSimpleTemplate, sampleValues } = await import("../lib/engine/simple/check.ts");
+  const template = await loadTemplate(templateId);
+  const { manifest, blueprint, tokensCss } = template;
+  const languages = templateLanguages(manifest);
+  const lang = previewLang && languages.includes(previewLang) ? previewLang : languages[0];
+  const sections = focus ? blueprint.sections.filter((s) => s.id === focus) : blueprint.sections;
+  const { html } = await renderFromContext({ ...template, blueprint: { sections } }, sampleValues(template), lang);
+  return {
+    manifest,
+    tokensCss,
+    components: blueprint.sections.map((s) => ({ id: s.id, inBlueprint: true })),
+    html,
+    errors: checkSimpleTemplate(template),
+    warnings: [],
+    languages,
+    i18n: { lang },
+    simple: true,
+  };
+}
+
+async function buildPreview(templateId, focus = "") {
+  if (existsSync(path.join(TEMPLATES, templateId, "template.yaml"))) return buildSimplePreview(templateId, focus);
   const t = await loadForPreview(templateId);
   const i18n = translationsFor(t);
   const slides = [];
@@ -396,10 +427,16 @@ ${list("error", errors, "#fca5a5")}${list("warning", warnings, "#fbbf24")}</div>
 
 async function serveAsset(res, templateId, rel) {
   const assetsDir = path.join(TEMPLATES, templateId, "assets");
-  const file = path.resolve(assetsDir, decodeURIComponent(rel));
-  if (!file.startsWith(assetsDir + path.sep) || !existsSync(file)) {
-    res.writeHead(404).end("Not found");
-    return;
+  let file = path.resolve(assetsDir, decodeURIComponent(rel));
+  if (!file.startsWith(assetsDir + path.sep)) return void res.writeHead(404).end("Not found");
+  if (!existsSync(file)) {
+    // A single-file template's logos and shared images are in its brand.
+    if (existsSync(path.join(TEMPLATES, templateId, "template.yaml"))) {
+      const { loadTemplate } = await import("../lib/engine/core/template-loader.ts");
+      const brandDir = (await loadTemplate(templateId)).inline.brandAssetsDir;
+      file = path.join(brandDir, path.relative(assetsDir, file));
+    }
+    if (!existsSync(file)) return void res.writeHead(404).end("Not found");
   }
   const types = {
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
@@ -411,7 +448,7 @@ async function serveAsset(res, templateId, rel) {
 }
 
 async function indexPage() {
-  const ids = (await fs.readdir(TEMPLATES, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+  const ids = (await fs.readdir(TEMPLATES, { withFileTypes: true })).filter((e) => e.isDirectory() && e.name !== "shared").map((e) => e.name);
   const rows = await Promise.all(
     ids.map(async (id) => {
       let name = id;
@@ -446,9 +483,9 @@ const server = http.createServer(async (req, res) => {
       previewLang = url.searchParams.get("lang");
       sawCountFlags = false;
       try {
-        const preview = await buildPreview(templateId);
+        const preview = await buildPreview(templateId, focus);
         let html = preview.html;
-        if (focus) {
+        if (focus && !preview.simple) {
           const only = preview.components.find((c) => c.id === focus);
           if (only) {
             html = wrapPresentation({ id: templateId, manifest: preview.manifest, tokensCss: preview.tokensCss }, [

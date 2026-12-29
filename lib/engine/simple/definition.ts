@@ -1,0 +1,189 @@
+import { z } from "zod";
+import type { FormField } from "@/lib/engine/types";
+
+/**
+ * The single-file template format: one `template.yaml` holding the slides,
+ * and with each slide the form fields it adds and its fixed text. A brand
+ * (`shared/brands/<name>/brand.yaml`) holds what templates share: colours,
+ * fonts, images and ready-made slides.
+ *
+ * Everything here is data: no code, so a definition written by someone who
+ * isn't a developer (or by Claude for them) is safe to load. Unknown keys are
+ * rejected, so a typo is reported instead of being ignored.
+ */
+
+const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const name = z.string().regex(NAME, "use lowercase letters, digits and dashes");
+
+/** Names a field can't take: context keys the engine sets itself, and the
+ *  Handlebars helpers, which would hide the field's value. */
+const RESERVED_KEYS = ["lang", "t", "item", "items", "index", "add", "times", "limit", "if", "unless", "each", "with", "lookup", "log"];
+
+const FIELD_TYPES = [
+  "text",
+  "textarea",
+  "number",
+  "email",
+  "url",
+  "select",
+  "multi-select",
+  "image-list",
+  "record-list",
+] as const;
+
+const option = z.union([z.string().transform((value) => ({ label: value, value })), z.object({ label: z.string(), value: z.string() }).strict()]);
+
+interface FieldInput {
+  key: string;
+  label: string;
+  type?: (typeof FIELD_TYPES)[number];
+  required?: boolean;
+  placeholder?: string;
+  options?: Array<string | { label: string; value: string }>;
+  max?: number;
+  itemLabel?: string;
+  itemFields?: FieldInput[];
+}
+
+const field: z.ZodType<FormField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
+  z
+    .object({
+      key: name.refine((key) => !RESERVED_KEYS.includes(key), "is a reserved name"),
+      label: z.string().min(1),
+      type: z.enum(FIELD_TYPES).default("text"),
+      required: z.boolean().default(false),
+      placeholder: z.string().optional(),
+      options: z.array(option).optional(),
+      max: z.number().int().positive().optional(),
+      itemLabel: z.string().optional(),
+      itemFields: z.array(field).optional(),
+    })
+    .strict()
+    // `max` counts list items; on a text or number field it would block the form.
+    .refine((f) => f.max === undefined || f.type.endsWith("-list") || f.type === "multi-select", "`max` only works on lists")
+    .refine((f) => f.type !== "record-list" || Boolean(f.itemFields?.length), "a record-list needs `itemFields`")
+    .refine((f) => !f.type.endsWith("select") || Boolean(f.options?.length), "a select needs `options`")
+);
+
+/** One text for every language, or one per language code. */
+const localized = z.union([z.string(), z.record(z.string())]);
+
+const slideBody = {
+  /** The form step this slide adds. */
+  form: z
+    .object({ title: z.string().optional(), description: z.string().optional(), fields: z.array(field).min(1) })
+    .strict()
+    .optional(),
+  /** Fixed text, read on this slide as `{{t.<key>}}`. */
+  text: z.record(localized).optional(),
+  /** One slide per item of this list field; the slide reads `{{item.<key>}}`. */
+  repeat: name.optional(),
+  /** Leave the slide out when this field is empty. */
+  when: name.optional(),
+  /** Default presenter note. */
+  note: localized.optional(),
+  html: z.string().min(1),
+};
+
+const slide = z.object({ id: name, ...slideBody }).strict();
+const brandSlide = z.object(slideBody).strict();
+/** A ready-made slide taken from the brand. */
+const slideReference = z.object({ use: name }).strict();
+
+export const templateDefinition = z
+  .object({
+    name: z.string().min(1),
+    description: z.string().optional(),
+    /** Content languages, default first. */
+    languages: z.array(z.string()).min(1),
+    brand: name,
+    /** Fills the form from a shared source: form key -> path in its data. */
+    prefill: z.object({ source: name, values: z.record(z.string()) }).strict().optional(),
+    /** Instructions for Claude when it fills this template. */
+    guide: z.string().optional(),
+    /** Example form values, shown by the preview. */
+    sample: z.record(z.unknown()).default({}),
+    slides: z.array(z.unknown()).min(1),
+  })
+  .strict();
+
+export const brandDefinition = z
+  .object({
+    name: z.string().min(1),
+    /** Stylesheet URLs to load the fonts from. */
+    fontUrls: z.array(z.string().url()).default([]),
+    /** CSS variables, without the leading dashes. */
+    tokens: z.record(z.string()),
+    slides: z.record(brandSlide).default({}),
+  })
+  .strict();
+
+export type SlideDefinition = z.infer<typeof slide>;
+export type TemplateDefinition = Omit<z.infer<typeof templateDefinition>, "slides"> & { slides: SlideDefinition[] };
+export type BrandDefinition = z.infer<typeof brandDefinition>;
+
+function problems(where: string, error: z.ZodError): string[] {
+  return error.issues.map((issue) => `${[where, ...issue.path].filter((part) => part !== "").join(" → ")}: ${issue.message}`);
+}
+
+function fail(file: string, issues: string[]): never {
+  throw new Error(`${file} has ${issues.length} problem(s):\n${issues.map((issue) => `- ${issue}`).join("\n")}`);
+}
+
+export function parseBrand(raw: unknown): BrandDefinition {
+  const result = brandDefinition.safeParse(raw);
+  if (!result.success) fail("brand.yaml", problems("", result.error));
+  return result.data;
+}
+
+/**
+ * Validate a template and swap each `use:` for the brand's slide. Every
+ * problem is reported at once, each naming its slide, so they can be fixed in
+ * one go.
+ */
+export function parseTemplate(raw: unknown, brand: BrandDefinition): TemplateDefinition {
+  const result = templateDefinition.safeParse(raw);
+  if (!result.success) fail("template.yaml", problems("", result.error));
+
+  const issues: string[] = [];
+  const slides: SlideDefinition[] = [];
+  result.data.slides.forEach((entry, index) => {
+    const isReference = entry !== null && typeof entry === "object" && "use" in entry;
+    if (isReference) {
+      const reference = slideReference.safeParse(entry);
+      if (!reference.success) return issues.push(...problems(`slide ${index + 1}`, reference.error));
+      const shared = brand.slides[reference.data.use];
+      if (!shared) return issues.push(`slide ${index + 1}: the brand has no slide "${reference.data.use}" (it has: ${Object.keys(brand.slides).join(", ") || "none"})`);
+      return slides.push({ id: reference.data.use, ...shared });
+    }
+    const id = (entry as { id?: unknown } | null)?.id;
+    const parsed = slide.safeParse(entry);
+    if (!parsed.success) return issues.push(...problems(typeof id === "string" ? `slide "${id}"` : `slide ${index + 1}`, parsed.error));
+    return slides.push(parsed.data);
+  });
+
+  const slideIds = new Set<string>();
+  const fields = new Map<string, FormField>();
+  for (const s of slides) {
+    if (slideIds.has(s.id)) issues.push(`slide "${s.id}" appears twice`);
+    slideIds.add(s.id);
+    for (const f of s.form?.fields ?? []) {
+      if (fields.has(f.key)) issues.push(`slide "${s.id}": the field "${f.key}" is already asked on another slide (just use {{${f.key}}} here)`);
+      fields.set(f.key, f);
+    }
+  }
+  const defaultLanguage = result.data.languages[0];
+  for (const s of slides) {
+    if (s.repeat && !fields.get(s.repeat)?.type.endsWith("-list")) issues.push(`slide "${s.id}": \`repeat\` needs a list field, and "${s.repeat}" isn't one`);
+    if (s.repeat && s.when) issues.push(`slide "${s.id}": \`repeat\` already leaves the slide out when the list is empty, remove \`when\``);
+    if (s.when && !fields.has(s.when)) issues.push(`slide "${s.id}": \`when\` names an unknown field "${s.when}"`);
+    for (const [key, text] of Object.entries(s.text ?? {})) {
+      if (typeof text !== "string" && !(defaultLanguage in text)) issues.push(`slide "${s.id}": the text "${key}" is missing in "${defaultLanguage}"`);
+    }
+  }
+  for (const key of Object.keys(result.data.prefill?.values ?? {})) {
+    if (!fields.has(key)) issues.push(`prefill: no field is named "${key}"`);
+  }
+  if (issues.length) fail("template.yaml", issues);
+  return { ...result.data, slides };
+}

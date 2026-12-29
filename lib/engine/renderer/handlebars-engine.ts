@@ -48,6 +48,28 @@ Handlebars.registerHelper("limit", (list: unknown, n: unknown) =>
   Array.isArray(list) ? list.slice(0, toCount(n)) : []
 );
 
+// A helper hides a context value of the same name (`{{count}}` would call a
+// `count` helper), so new helpers get camelCase names: form keys are kebab-case.
+
+/** `{{#if (isEqual a b)}}`: same value. Compared as text, since form values often
+ *  arrive as strings. */
+Handlebars.registerHelper("isEqual", (a: unknown, b: unknown) => String(a ?? "") === String(b ?? ""));
+
+/** `{{listSize items}}` → how many items a list has (0 when it isn't a list). */
+Handlebars.registerHelper("listSize", (list: unknown) => (Array.isArray(list) ? list.length : 0));
+
+/** Typed text as a list. A value that is already a list is kept. */
+function toList(value: unknown, separator: RegExp): string[] {
+  const parts = Array.isArray(value) ? value : typeof value === "string" ? value.split(separator) : [];
+  return parts.map((part) => String(part).trim()).filter(Boolean);
+}
+
+/** `{{#each (splitWords keywords)}}` → text separated by commas or new lines. */
+Handlebars.registerHelper("splitWords", (value: unknown) => toList(value, /[,\n]/));
+
+/** `{{#each (splitParagraphs description)}}` → text separated by blank lines. */
+Handlebars.registerHelper("splitParagraphs", (value: unknown) => toList(value, /\n\s*\n/));
+
 /**
  * Compile (once) and render a Handlebars template string with the given data.
  * Built-in helpers plus the generic ones registered above.

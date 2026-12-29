@@ -122,6 +122,7 @@ function formKeys(groups: FormGroup[]): Set<string> {
 const GUIDE_FILE = "claude-guide.md";
 
 async function templateGuide(template: LoadedTemplate): Promise<string | null> {
+  if (template.inline) return template.inline.guide?.trim() || null;
   try {
     const guide = await fs.readFile(path.join(template.paths.root, GUIDE_FILE), "utf-8");
     return guide.trim() || null;
