@@ -523,7 +523,7 @@ function registerTemplateTools(server: McpServer, origin: string, user: AuthUser
     {
       title: "How to make a template",
       description:
-        "The rules for making or changing a template: the steps to follow with the person, the format, the brands with their colours, pictures and ready-made slides, and the names of the source values a slide can show. Call this before save_template.",
+        "The rules for making or changing a template: the steps to follow with the person, the format, how to use any brand (your own colours and fonts, or a ready-made brand), and the names of the source values a slide can show. Call this before save_template.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -542,7 +542,7 @@ function registerTemplateTools(server: McpServer, origin: string, user: AuthUser
         );
         const content = [
           TEMPLATE_GUIDE,
-          `## Brands\n${JSON.stringify(brands, null, 2)}`,
+          `## Ready-made brands\n${JSON.stringify(brands, null, 2)}`,
           ...listed,
           `## Templates you can read as an example (get_template_source)\n${existing.map((m) => `${m.id}: ${m.name}`).join("\n")}`,
         ];

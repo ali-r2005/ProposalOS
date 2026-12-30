@@ -3,7 +3,7 @@
 export const TEMPLATE_GUIDE = `# How to make a ProposalOS template
 
 The person you are helping is not technical. Never show them YAML, HTML or field names.
-1. Ask, in one short message: what the proposal is for, which slides they want in order, and which languages. Skip what they already said. If they attach a design (picture or PDF), follow its layout.
+1. Ask, in one short message: what the proposal is for, which slides they want in order, and which languages. Ask which brand: any brand is possible, from a design system, a website, a document or just a few colours. Skip what they already said. If they attach a design (picture or PDF), follow its layout.
 2. Tell them the slide list in plain words, with where each piece of information comes from: the CRM deal, Claude, or fixed text. Wait for their OK.
 3. Write the template and call save_template. If it reports problems, fix them yourself and save again. To change a template, read it with get_template_source first and pass its versionInUse as basedOnVersion.
 4. Call preview_template and look at every slide: text cut off, overlapping or too small, empty areas, poor contrast. Fix and save until it looks professional. Then give them the test link.
@@ -14,7 +14,10 @@ One YAML document:
 name: Séminaire simple
 description: One sentence
 languages: [fr]                 # default first, e.g. [fr, en]
-brand: team-building            # one of the brands listed below
+brand:                          # any brand you like, or the name of a ready-made one (see "The brand")
+  name: Maison Atlas
+  colors: { background: "#faf7f2", surface: "#ffffff", ink: "#1c1c1c", primary: "#1d3557", accent: "#c8963e", on-primary: "#ffffff" }
+  fonts: { heading: Playfair Display, body: Inter }
 source: crm-deal                # where \`from:\` reads
 guide: |                        # optional advice for Claude when it fills this template
   ...
@@ -34,7 +37,7 @@ slides:
       title: { fr: Bienvenue, en: Welcome }
     html: |
       <div class="slide relative w-[1920px] h-[1080px] overflow-hidden bg-[var(--color-background)]" style="font-family: var(--font-body);">
-        <h1 class="absolute text-[72px] font-bold text-[var(--brand-navy)]" style="left: 100px; top: 120px; width: 1100px; font-family: var(--font-heading);">{{t.title}} {{[client-name]}}</h1>
+        <h1 class="absolute text-[72px] font-bold text-[var(--color-primary)]" style="left: 100px; top: 120px; width: 1100px; font-family: var(--font-heading);">{{t.title}} {{[client-name]}}</h1>
       </div>
   - id: activity
     repeat: activities          # one slide per item of a list field; read {{item.<key>}}
@@ -48,7 +51,15 @@ slides:
             - { key: activity-name, label: Name }
             - { key: images, label: Photos, type: image-list }
     html: ...
-  - { use: contact-details }    # a ready-made slide of the brand
+  - { use: contact-details }    # a ready-made slide, only with a ready-made brand that has it
+
+## The brand
+- You are free to use any colours and any Google Fonts. Write them once under \`brand\`; the names are yours (lowercase, dashes). \`primary\` is then read as var(--color-primary), the fonts as var(--font-heading) and var(--font-body). A value is a hex colour, rgb(…), hsl(…) or a linear-gradient(…), always in quotes (use a gradient with style="background: var(--color-…)").
+- In the slides use only those names, never a colour itself, so that changing one line changes every slide. Need another shade? Add it to \`colors\`.
+- When the brand's font isn't a Google Font, use the closest one and tell the person.
+- Logo and pictures: https links (<img src="https://…">). Never invent a link. Ask the person for the logo's link, or write the brand's name as text.
+- "Same brand as template X": copy \`brand\` from get_template_source.
+- A ready-made brand (listed below) also has pictures and ready-made slides. Use one only when the person wants that brand, with the variables listed there.
 
 ## Where a value comes from
 - \`from: <name>\`: the CRM deal. Use only the names listed below. Prefer this.
@@ -70,9 +81,10 @@ slides:
 - A {{#if}} or {{#each}} goes around whole elements or inside a quoted value, never around half a tag.
 - One root element exactly as above: class "slide relative w-[1920px] h-[1080px] overflow-hidden …".
 - Tailwind classes; place blocks with "absolute" and left/top/width/height in pixels in \`style\`.
-- Colours only from the brand: text-[var(--brand-navy)], bg-[var(--color-surface)]. No hex colours, <style>, <script>, <link> or onclick.
-- Icons: <i class="ti ti-map-pin"></i> (Tabler icons). Pictures of the brand: assets/<file>, from the list below.
+- Colours by their name: text-[var(--color-primary)], bg-[var(--color-surface)]. No hex colours in slides, <style>, <script>, <link> or onclick.
+- Icons: <i class="ti ti-map-pin"></i> (Tabler icons). Pictures of a ready-made brand: assets/<file>, from the list below.
 - A photo may be missing: {{#if photo}}<img src="{{photo}}" alt="" class="… object-cover">{{/if}}, with a design that still works without it.
 - Keep 80px free at the edges. Body text 24px or more, titles 56px or more. Give each text block a width, and room for a text twice as long as the sample.
-- Look at the brand's ready-made slides below and match their style.
+- Text must be easy to read on its background: check it for every pair of colours you use.
+- With a ready-made brand, look at its slides below and match their style.
 `;

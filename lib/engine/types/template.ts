@@ -31,7 +31,9 @@ export interface InlineTemplate {
   /** Example form values, for the preview. */
   sample: Record<string, unknown>;
   /** Images of the template's brand, used when the template has no such file. */
-  brandAssetsDir: string;
+  brandAssetsDir?: string;
+  /** Google Fonts stylesheets of a brand written in the template itself. */
+  brandFontUrls: string[];
 }
 
 /** A fully loaded template: metadata, plan, paths and theme. */

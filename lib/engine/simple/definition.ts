@@ -108,13 +108,35 @@ const brandSlide = z.object(slideBody).strict();
 /** A ready-made slide taken from the brand. */
 const slideReference = z.object({ use: name }).strict();
 
+/** A colour or a gradient. Goes into a stylesheet, so nothing that could end
+ *  the line (; } <) or load a file gets through. */
+const colour = z
+  .string()
+  .max(300)
+  .regex(
+    /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(rgb|rgba|hsl|hsla|oklch|linear-gradient|radial-gradient)\([#a-z0-9%.,()\/ -]+\))$/i,
+    'write a colour such as "#1f1a6e", "rgb(…)" or "linear-gradient(…)", always in quotes (YAML drops what follows a #)'
+  );
+const fontName = z.string().regex(/^[A-Za-z0-9]+( [A-Za-z0-9]+)*$/, "write the name of a Google font, for example Playfair Display");
+
+/** A brand written in the template itself: `colors.primary` is read as
+ *  `var(--color-primary)`, the fonts as `var(--font-heading)` and `var(--font-body)`. */
+const ownBrand = z
+  .object({
+    name: z.string().optional(),
+    colors: z.record(name, colour).refine((colors) => Object.keys(colors).length > 0, "needs at least one colour"),
+    fonts: z.object({ heading: fontName, body: fontName }).strict(),
+  })
+  .strict();
+
 export const templateDefinition = z
   .object({
     name: z.string().min(1),
     description: z.string().optional(),
     /** Content languages, default first. */
     languages: z.array(z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/, "use a language code such as fr or en")).min(1),
-    brand: name,
+    /** A folder of shared/brands, or the brand itself. */
+    brand: z.union([name, ownBrand]),
     /** The shared source the fields' `from` lines read. */
     source: name.optional(),
     /** Instructions for Claude when it fills this template. */
@@ -146,6 +168,29 @@ function problems(where: string, error: z.ZodError): string[] {
 
 function fail(file: string, issues: string[]): never {
   throw new Error(`${file} has ${issues.length} problem(s):\n${issues.map((issue) => `- ${issue}`).join("\n")}`);
+}
+
+/** A brand written in the template, as the same thing a brand folder gives. */
+export function parseOwnBrand(raw: unknown): BrandDefinition {
+  const result = ownBrand.safeParse(raw);
+  if (!result.success) fail("template.yaml", problems("brand", result.error));
+  const { name: label, colors, fonts } = result.data;
+  return {
+    name: label ?? "Own brand",
+    fontUrls: [...new Set([fonts.heading, fonts.body])].map(googleFontUrl),
+    tokens: {
+      ...Object.fromEntries(Object.entries(colors).map(([key, value]) => [`color-${key}`, value])),
+      "font-heading": `'${fonts.heading}', sans-serif`,
+      "font-body": `'${fonts.body}', sans-serif`,
+    },
+    slides: {},
+  };
+}
+
+/** Google's first font address: unlike the newer one, it accepts a font that
+ *  doesn't have all these weights. */
+function googleFontUrl(font: string): string {
+  return `https://fonts.googleapis.com/css?family=${font.replace(/ /g, "+")}:400,500,600,700,800&display=swap`;
 }
 
 export function parseBrand(raw: unknown): BrandDefinition {

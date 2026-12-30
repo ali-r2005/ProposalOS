@@ -2,7 +2,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import type { FormGroup, I18nDictionary, InlineTemplate, LoadedTemplate } from "@/lib/engine/types";
 import { parseYaml } from "@/lib/utils/yaml-parser";
-import { parseBrand, parseTemplate, type BrandDefinition, type SlideDefinition, type TemplateDefinition } from "./definition";
+import { parseBrand, parseOwnBrand, parseTemplate, type BrandDefinition, type SlideDefinition, type TemplateDefinition } from "./definition";
 import { PREFILL_PLUGIN } from "./prefill";
 
 /** The one file of a single-file template. */
@@ -115,7 +115,8 @@ function toLoadedTemplate(
       prefill: prefill(definition),
       guide: definition.guide,
       sample: definition.sample,
-      brandAssetsDir: path.join(sharedDir, "brands", definition.brand, "assets"),
+      brandAssetsDir: typeof definition.brand === "string" ? path.join(sharedDir, "brands", definition.brand, "assets") : undefined,
+      brandFontUrls: typeof definition.brand === "string" ? [] : brand.fontUrls,
     },
   };
 }
@@ -157,14 +158,14 @@ export async function loadSavedTemplate(id: string, root: string, definition: st
   return buildSimpleTemplate(id, root, raw);
 }
 
-
 async function buildSimpleTemplate(id: string, root: string, raw: unknown): Promise<LoadedTemplate> {
-  const brandName = (raw as { brand?: unknown } | null)?.brand;
-  if (typeof brandName !== "string" || !/^[a-z0-9-]+$/.test(brandName)) {
-    throw new Error("template.yaml needs a `brand` (the name of a folder in shared/brands)");
+  const wanted = (raw as { brand?: unknown } | null)?.brand;
+  const isOwn = typeof wanted === "object" && wanted !== null;
+  if (!isOwn && (typeof wanted !== "string" || !/^[a-z0-9-]+$/.test(wanted))) {
+    throw new Error("template.yaml needs a `brand`: its own `colors` and `fonts`, or the name of a ready-made brand");
   }
 
   const sharedDir = path.join(path.dirname(root), SHARED_DIR);
-  const brand = await loadBrand(sharedDir, brandName);
+  const brand = isOwn ? parseOwnBrand(wanted) : await loadBrand(sharedDir, wanted as string);
   return toLoadedTemplate(id, root, sharedDir, parseTemplate(raw, brand), brand);
 }

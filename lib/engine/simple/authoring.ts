@@ -5,6 +5,7 @@ import { loadTemplate, templatesRoot } from "@/lib/engine/core/template-loader";
 import { loadProvider } from "@/lib/providers/provider-loader";
 import { insertDefinition, latestDefinition } from "@/lib/template-store";
 import { EngineError } from "@/lib/utils/error-handler";
+import { http } from "@/lib/utils/http";
 import { checkSimpleTemplate } from "./check";
 import { DEFINITION_FILE, loadBrand, loadSavedTemplate, SHARED_DIR } from "./load";
 
@@ -88,12 +89,25 @@ async function unknownSourceNames(template: LoadedTemplate): Promise<string[]> {
 async function missingPictures(template: LoadedTemplate): Promise<string[]> {
   const inline = template.inline;
   if (!inline) return [];
-  const available = new Set([...(await files(path.join(template.paths.root, "assets"))), ...(await files(inline.brandAssetsDir))]);
+  const available = new Set([...(await files(path.join(template.paths.root, "assets"))), ...(inline.brandAssetsDir ? await files(inline.brandAssetsDir) : [])]);
   return Object.entries(inline.components).flatMap(([slide, html]) =>
     [...new Set([...html.matchAll(ASSET)].map((match) => match[1]))]
       .filter((file) => !available.has(file))
       .map((file) => `slide "${slide}": there is no picture "assets/${file}"`)
   );
+}
+
+/** Fonts of the template's own brand that Google Fonts doesn't have. */
+async function unknownFonts(template: LoadedTemplate): Promise<string[]> {
+  const results = await Promise.all(
+    (template.inline?.brandFontUrls ?? []).map(async (url) => {
+      const { status } = await http.get(url, { timeout: 10_000, validateStatus: () => true }).catch(() => ({ status: 0 }));
+      // Only a clear "no such font" counts; Google being slow is not a mistake.
+      const font = new URL(url).searchParams.get("family")?.split(":")[0];
+      return status === 400 || status === 404 ? [`Google Fonts has no font "${font}": choose another one`] : [];
+    })
+  );
+  return results.flat();
 }
 
 export type SaveResult = { saved: true; template: LoadedTemplate; version: number } | { saved: false; problems: string[] };
@@ -134,6 +148,7 @@ export async function saveTemplate(
     ...checkSimpleTemplate(template),
     ...(await missingPictures(template)),
     ...(await unknownSourceNames(template)),
+    ...(await unknownFonts(template)),
   ];
   if (problems.length) return refuse(...problems);
 

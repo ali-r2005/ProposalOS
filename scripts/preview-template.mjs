@@ -434,7 +434,7 @@ async function serveAsset(res, templateId, rel) {
     if (existsSync(path.join(TEMPLATES, templateId, "template.yaml"))) {
       const { loadTemplate } = await import("../lib/engine/core/template-loader.ts");
       const brandDir = (await loadTemplate(templateId)).inline.brandAssetsDir;
-      file = path.join(brandDir, path.relative(assetsDir, file));
+      if (brandDir) file = path.join(brandDir, path.relative(assetsDir, file));
     }
     if (!existsSync(file)) return void res.writeHead(404).end("Not found");
   }

@@ -432,7 +432,7 @@ A simpler format, being tried next to the folder format above. Folder templates 
 ```yaml
 name: Wedding proposal
 languages: [fr, en]          # default first
-brand: team-building         # a folder in templates/shared/brands/
+brand: team-building         # a folder in templates/shared/brands/, or the brand itself (see below)
 source: crm-deal             # optional: where `from:` reads (templates/shared/sources/crm-deal.ts)
 guide: |                     # optional: instructions for Claude (claude-guide.md)
   Ask for the date first.
@@ -458,7 +458,7 @@ slides:
 - **Fields** are asked once, on one slide, and can be read on every slide.
 - **`when: <field>`** leaves a slide out when that field is empty.
 - **On a `repeat` slide**, read the item's values as `{{item.<key>}}`. A plain `{{key}}` is the form's value.
-- **Brand** (`shared/brands/<name>/`): `brand.yaml` has the colours and fonts (`tokens`, `fontUrls`) and the ready-made `slides`; `assets/` has the images, used as `assets/<file>`. A template's own `assets/` folder is optional and wins.
+- **Brand** (`shared/brands/<name>/`): `brand.yaml` has the colours and fonts (`tokens`, `fontUrls`) and the ready-made `slides`; `assets/` has the images, used as `assets/<file>`. A template's own `assets/` folder is optional and wins. A template can also hold its own brand: `brand: { colors: { primary: "#1d3557" }, fonts: { heading: Playfair Display, body: Inter } }`, read as `var(--color-primary)`, `var(--font-heading)` and `var(--font-body)`. Fonts come from Google Fonts, pictures from https links.
 - **`from: <name>`** connects a field to the template's `source`. With `crm-deal`, the name is any field of the CRM deal (`custom_destination`), or a ready-made value: `owner-name` (the salesperson), `activities`, `programme` (one row per day) or `brief` (what the client asked for). A field the deal leaves empty stays empty, and so does a misspelled name.
 - **`claude: <instructions>`** tells Claude how to write a field that is still empty. Any other empty field, Claude asks the person for.
 - **With Claude, no files needed:** the connector's `get_template_guide`, `save_template`, `preview_template` and `get_template_source` tools let Claude make a template from a conversation. A template with a problem (unknown CRM name, missing picture or translation, forbidden markup) isn't saved. These templates are saved in the database (`template_versions`), not in this repo: every save adds a version, the newest is in use, and an older one can be read and saved again to undo a change. A folder of the same name in `templates/` comes first. What a slide's HTML may contain is listed in `lib/engine/simple/markup.ts`.

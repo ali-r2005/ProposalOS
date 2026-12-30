@@ -52,8 +52,13 @@ export function checkSimpleTemplate(template: LoadedTemplate): string[] {
   for (const section of template.blueprint.sections) {
     const html = inline.components[section.component];
     const say = (issue: string) => issues.push(`slide "${section.id}": ${issue}`);
+    const unknownTokens = new Set<string>();
     markupProblems(html).forEach(say);
-    if (HARDCODED_COLOUR.test(html.replace(/<!--[\s\S]*?-->/g, ""))) say("contains a hardcoded colour: use a brand colour, var(--…)");
+    if (HARDCODED_COLOUR.test(html.replace(/<!--[\s\S]*?-->/g, ""))) say("contains a hardcoded colour: add it to the brand's `colors` and use var(--color-…)");
+    for (const [, token] of html.matchAll(/var\(\s*--([\w-]+)\s*\)/g)) {
+      if (!token.startsWith("slide-") && !template.tokensCss.includes(`  --${token}:`)) unknownTokens.add(token);
+    }
+    if (unknownTokens.size) say(`uses ${[...unknownTokens].map((token) => `var(--${token})`).join(", ")}, which the brand doesn't have`);
     const notes = typeof section.speakerNote === "string" ? [section.speakerNote] : Object.values(section.speakerNote ?? {});
     notes.flatMap(textProblems).forEach((issue) => say(`the presenter note ${issue}`));
 
