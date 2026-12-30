@@ -1,14 +1,9 @@
 import Handlebars from "handlebars";
 import type { BusinessContext, FormField, LoadedTemplate } from "@/lib/engine/types";
+import { markupProblems, textProblems } from "./markup";
 
-/** Markup a slide may not contain. Slides are public pages: no scripts. */
-const FORBIDDEN: Array<[RegExp, string]> = [
-  [/<\s*(script|style|link|iframe|object|embed|form|meta|base)\b/i, "contains a tag that isn't allowed (script, style, link, iframe, object, embed, form, meta, base)"],
-  [/[\s/"']on[a-z]+\s*=/i, "contains an event handler (onclick, onload, …)"],
-  [/javascript:/i, "contains a javascript: link"],
-  [/\{\{\{|\{\{&/, "uses {{{ }}}, which would insert a typed value as raw HTML"],
-  [/(?<![&\w/])#[0-9a-f]{3,8}\b/i, "contains a hardcoded colour: use a brand colour, var(--…)"],
-];
+/** A colour written by hand; brands give the colours. */
+const HARDCODED_COLOUR = /(?<![&\w/])#[0-9a-f]{3,8}\b/i;
 
 /** Blocks inside which plain names mean something else. */
 const SCOPED_BLOCKS = new Set(["each", "with"]);
@@ -57,8 +52,10 @@ export function checkSimpleTemplate(template: LoadedTemplate): string[] {
   for (const section of template.blueprint.sections) {
     const html = inline.components[section.component];
     const say = (issue: string) => issues.push(`slide "${section.id}": ${issue}`);
-    const markup = html.replace(/<!--[\s\S]*?-->/g, "");
-    for (const [pattern, issue] of FORBIDDEN) if (pattern.test(markup)) say(issue);
+    markupProblems(html).forEach(say);
+    if (HARDCODED_COLOUR.test(html.replace(/<!--[\s\S]*?-->/g, ""))) say("contains a hardcoded colour: use a brand colour, var(--…)");
+    const notes = typeof section.speakerNote === "string" ? [section.speakerNote] : Object.values(section.speakerNote ?? {});
+    notes.flatMap(textProblems).forEach((issue) => say(`the presenter note ${issue}`));
 
     const expansion = typeof section.expansion === "object" ? section.expansion : undefined;
     const list = expansion?.strategy === "repeat" ? fields.get(expansion.collection ?? "") : undefined;
@@ -67,9 +64,8 @@ export function checkSimpleTemplate(template: LoadedTemplate): string[] {
     let paths: string[][];
     try {
       paths = readPaths(html);
-    } catch (error) {
-      say(`has a broken {{ }}: ${(error as Error).message.split("\n")[0]}`);
-      continue;
+    } catch {
+      continue; // A broken {{ }}, already reported.
     }
     const seen = new Set<string>();
     for (const [first, second] of paths) {

@@ -113,7 +113,7 @@ export const templateDefinition = z
     name: z.string().min(1),
     description: z.string().optional(),
     /** Content languages, default first. */
-    languages: z.array(z.string()).min(1),
+    languages: z.array(z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/, "use a language code such as fr or en")).min(1),
     brand: name,
     /** The shared source the fields' `from` lines read. */
     source: name.optional(),

@@ -3,7 +3,8 @@ import path from "path";
 import type { LoadedTemplate, TemplateManifest, TemplatePaths } from "@/lib/engine/types";
 import { parseBlueprint } from "./blueprint-parser";
 import { loadDictionaries, templateLanguages } from "@/lib/engine/i18n/language";
-import { DEFINITION_FILE, loadSimpleTemplate } from "@/lib/engine/simple/load";
+import { DEFINITION_FILE, loadSavedTemplate, loadSimpleTemplate } from "@/lib/engine/simple/load";
+import { latestDefinition, latestDefinitions } from "@/lib/template-store";
 import { EngineError, devLog, devWarn } from "@/lib/utils/error-handler";
 
 /** Root directory that holds all templates. Never hardcode a template id. */
@@ -59,11 +60,6 @@ async function discoverPaths(root: string): Promise<TemplatePaths> {
 /** Read + parse a template from disk. Cached per-process. */
 const cache = new Map<string, LoadedTemplate>();
 
-/** Drop a template from the cache after its files changed. */
-export function forgetTemplate(templateId: string): void {
-  cache.delete(templateId);
-}
-
 export async function loadTemplate(templateId: string): Promise<LoadedTemplate> {
   if (!templateId || templateId.includes("..") || templateId.includes("/")) {
     throw new EngineError(`Invalid template id: "${templateId}"`, 400);
@@ -74,7 +70,15 @@ export async function loadTemplate(templateId: string): Promise<LoadedTemplate> 
 
   const root = path.join(templatesRoot(), templateId);
   if (!(await exists(root))) {
-    throw new EngineError(`Template not found: "${templateId}"`, 404);
+    // Not in the repo: maybe one saved in the database. Never cached, since
+    // another server process can save a new version at any time.
+    const saved = await latestDefinition(templateId);
+    if (!saved) throw new EngineError(`Template not found: "${templateId}"`, 404);
+    try {
+      return await loadSavedTemplate(templateId, root, saved.definition);
+    } catch (error) {
+      throw new EngineError(`Template "${templateId}": ${(error as Error).message}`, 500);
+    }
   }
 
   if (await exists(path.join(root, DEFINITION_FILE))) {
@@ -124,7 +128,8 @@ export async function loadTemplate(templateId: string): Promise<LoadedTemplate> 
   return template;
 }
 
-/** List every template: a directory with a manifest.json or a template.yaml. */
+/** List every template: a directory with a manifest.json or a template.yaml,
+ *  then the ones saved in the database. */
 export async function listTemplates(): Promise<TemplateManifest[]> {
   const root = templatesRoot();
   if (!(await exists(root))) return [];
@@ -149,6 +154,28 @@ export async function listTemplates(): Promise<TemplateManifest[]> {
       manifests.push({ ...manifest, id: manifest.id ?? entry.name });
     } catch {
       // Skip templates with an unreadable manifest.
+    }
+  }
+  return [...manifests, ...(await listSavedTemplates(root, entries.map((entry) => entry.name)))];
+}
+
+/** Templates saved in the database; a folder of the same name comes first. */
+async function listSavedTemplates(root: string, folders: string[]): Promise<TemplateManifest[]> {
+  let saved: Awaited<ReturnType<typeof latestDefinitions>>;
+  try {
+    saved = await latestDefinitions();
+  } catch (error) {
+    // The repo's templates stay usable without them.
+    devWarn("Saved templates can't be listed:", (error as Error).message);
+    return [];
+  }
+  const manifests: TemplateManifest[] = [];
+  for (const { templateId, definition } of saved) {
+    if (folders.includes(templateId)) continue;
+    try {
+      manifests.push((await loadSavedTemplate(templateId, path.join(root, templateId), definition)).manifest);
+    } catch (error) {
+      devWarn(`Skipping template "${templateId}":`, (error as Error).message);
     }
   }
   return manifests;

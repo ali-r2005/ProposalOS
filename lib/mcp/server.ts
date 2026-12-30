@@ -14,8 +14,7 @@ import { runProvider } from "@/lib/providers/provider-loader";
 import { slidePictures } from "@/lib/engine/renderer/slide-pictures";
 import { sampleValues } from "@/lib/engine/simple/check";
 import {
-  canSaveTemplates,
-  readDefinition,
+  readTemplateSource,
   saveTemplate,
   sourceFields,
   templateBuildingBlocks,
@@ -50,8 +49,8 @@ Typical flow: list_templates → get_template_form (learn the field keys) → op
 When get_template_form returns a "guide", it is the template team's instructions for Claude (questions to ask, how to write the creative fields): follow it.
 To change a proposal: get_proposal → update_proposal. Changing values re-renders the slides from the template, which discards edits made by hand in the visual editor, so tell the user before doing it.
 Values are keyed by the form field "key". Image fields take image URLs.
-Always give the user the links returned by create_proposal / update_proposal.`;
-const TEMPLATE_INSTRUCTIONS = "\nTo make a new template or change one, call get_template_guide first and follow it.";
+Always give the user the links returned by create_proposal / update_proposal.
+To make a new template or change one, call get_template_guide first and follow it.`;
 
 const EMBEDDED_PREFIX = "[embedded file";
 const MAX_INLINE_STRING = 300;
@@ -181,7 +180,7 @@ const valuesSchema = z
 export function createMcpServer(origin: string, user: AuthUser): McpServer {
   const server = new McpServer(
     { name: "proposalos", version: "1.0.0" },
-    { instructions: canSaveTemplates() ? SERVER_INSTRUCTIONS + TEMPLATE_INSTRUCTIONS : SERVER_INSTRUCTIONS }
+    { instructions: SERVER_INSTRUCTIONS }
   );
 
   server.registerTool(
@@ -513,12 +512,12 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
       })
   );
 
-  if (canSaveTemplates()) registerTemplateTools(server, origin);
+  registerTemplateTools(server, origin, user);
   return server;
 }
 
 /** Making templates: the guide, saving, reading back, and pictures of the slides. */
-function registerTemplateTools(server: McpServer, origin: string): void {
+function registerTemplateTools(server: McpServer, origin: string, user: AuthUser): void {
   server.registerTool(
     "get_template_guide",
     {
@@ -555,12 +554,20 @@ function registerTemplateTools(server: McpServer, origin: string): void {
     "get_template_source",
     {
       title: "Read a template",
-      description: "The full YAML of a template made with save_template, to change it or use it as an example.",
-      inputSchema: { templateId: z.string() },
+      description:
+        "The full YAML of a single-file template with its version number, to change it (pass that number to save_template) or use it as an example. To undo a change, read an older version and save it again.",
+      inputSchema: {
+        templateId: z.string(),
+        version: z.number().int().min(1).optional().describe("An older version. Omit for the one in use."),
+      },
       annotations: { readOnlyHint: true },
     },
-    ({ templateId }) =>
-      guarded(async () => ({ content: [{ type: "text", text: await readDefinition(await loadTemplate(templateId)) }] }))
+    ({ templateId, version }) =>
+      guarded(async () => {
+        const { definition, ...about } = await readTemplateSource(templateId, version);
+        const note = about.version === null ? "Made by a developer: an example to read, it can't be changed here." : JSON.stringify(about);
+        return { content: [{ type: "text", text: note }, { type: "text", text: definition }] };
+      })
   );
 
   server.registerTool(
@@ -572,18 +579,24 @@ function registerTemplateTools(server: McpServer, origin: string): void {
       inputSchema: {
         templateId: z.string().describe("Short id: lowercase letters, digits and dashes, e.g. seminaire-simple"),
         definition: z.string().describe("The whole template as one YAML document, as described by get_template_guide"),
-        replace: z.boolean().optional().describe("true to change an existing template. Only when the person asked to change that one."),
+        basedOnVersion: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Only to change an existing template, when the person asked for it: versionInUse, from get_template_source. Omit for a new template."),
       },
-      annotations: { destructiveHint: true },
+      // Every save adds a version, so nothing is lost.
+      annotations: { destructiveHint: false },
     },
-    ({ templateId, definition, replace }) =>
+    ({ templateId, definition, basedOnVersion }) =>
       guarded(async () => {
-        const result = await saveTemplate(templateId, definition, replace === true);
+        const result = await saveTemplate(templateId, definition, basedOnVersion, { id: user.id, name: user.displayName });
         if (!result.saved) return fail(`Not saved. Fix this and save again:\n${result.problems.map((p) => `- ${p}`).join("\n")}`);
         return ok({
           templateId,
           name: result.template.manifest.name,
-          replaced: result.replaced,
+          version: result.version,
           testLink: `${origin}/test?template=${encodeURIComponent(templateId)}`,
           next: "Call preview_template and look at every slide before giving the person the test link.",
         });

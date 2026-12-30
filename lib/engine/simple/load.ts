@@ -145,8 +145,20 @@ export async function loadSimpleTemplate(id: string, root: string): Promise<Load
   return buildSimpleTemplate(id, root, await readYaml(path.join(root, DEFINITION_FILE)));
 }
 
-/** The same from a definition that isn't on disk yet (`root` is where it would be). */
-export async function buildSimpleTemplate(id: string, root: string, raw: unknown): Promise<LoadedTemplate> {
+/** The same from a definition saved in the database (`root` is where its folder
+ *  would be: shared brands and sources are found from there). */
+export async function loadSavedTemplate(id: string, root: string, definition: string): Promise<LoadedTemplate> {
+  let raw: unknown;
+  try {
+    raw = parseYaml(definition);
+  } catch (error) {
+    throw new Error(`the template is not valid YAML: ${(error as Error).message}`);
+  }
+  return buildSimpleTemplate(id, root, raw);
+}
+
+
+async function buildSimpleTemplate(id: string, root: string, raw: unknown): Promise<LoadedTemplate> {
   const brandName = (raw as { brand?: unknown } | null)?.brand;
   if (typeof brandName !== "string" || !/^[a-z0-9-]+$/.test(brandName)) {
     throw new Error("template.yaml needs a `brand` (the name of a folder in shared/brands)");

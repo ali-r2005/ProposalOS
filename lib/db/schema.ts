@@ -92,6 +92,31 @@ export const proposalViews = pgTable(
 );
 
 /**
+ * Single-file templates made outside the repo (the connector's save_template).
+ * Every save adds a version and the highest number is the one in use, so a
+ * change never destroys what was there before. The engine only knows the text:
+ * its meaning is in lib/engine/simple/.
+ */
+export const templateVersions = pgTable(
+  "template_versions",
+  {
+    id: text("id").primaryKey(),
+    templateId: text("template_id").notNull(),
+    /** 1, 2, 3… per template. */
+    number: integer("number").notNull(),
+    /** The whole definition, as YAML. */
+    definition: text("definition").notNull(),
+    /** Who saved it; the name is kept if the user is deleted later. */
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: text("created_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    numberIdx: uniqueIndex("template_versions_template_number_idx").on(table.templateId, table.number),
+  })
+);
+
+/**
  * Authentication: admin users for template data management
  */
 export const users = pgTable("users", {

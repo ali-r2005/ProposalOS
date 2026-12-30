@@ -1,12 +1,12 @@
 import { promises as fs } from "fs";
 import path from "path";
 import type { LoadedTemplate } from "@/lib/engine/types";
-import { forgetTemplate, templatesRoot } from "@/lib/engine/core/template-loader";
+import { loadTemplate, templatesRoot } from "@/lib/engine/core/template-loader";
 import { loadProvider } from "@/lib/providers/provider-loader";
-import { parseYaml } from "@/lib/utils/yaml-parser";
+import { insertDefinition, latestDefinition } from "@/lib/template-store";
 import { EngineError } from "@/lib/utils/error-handler";
 import { checkSimpleTemplate } from "./check";
-import { buildSimpleTemplate, DEFINITION_FILE, loadBrand, SHARED_DIR } from "./load";
+import { DEFINITION_FILE, loadBrand, loadSavedTemplate, SHARED_DIR } from "./load";
 
 /**
  * Creating and changing single-file templates from outside the repo (the
@@ -15,13 +15,10 @@ import { buildSimpleTemplate, DEFINITION_FILE, loadBrand, SHARED_DIR } from "./l
  */
 
 const TEMPLATE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_ID_LENGTH = 60;
 const MAX_LENGTH = 400_000;
+const CHANGED_MEANWHILE = "somebody saved another version since you read it: read it again with get_template_source, make the change on that one and save";
 const ASSET = /\bassets\/([\w./-]+)/g;
-
-/** Templates are files, and a serverless deployment can't write files. */
-export function canSaveTemplates(): boolean {
-  return !process.env.VERCEL;
-}
 
 async function names(folder: string): Promise<string[]> {
   const entries = await fs.readdir(folder, { withFileTypes: true }).catch(() => []);
@@ -99,50 +96,71 @@ async function missingPictures(template: LoadedTemplate): Promise<string[]> {
   );
 }
 
-export type SaveResult = { saved: true; template: LoadedTemplate; replaced: boolean } | { saved: false; problems: string[] };
+export type SaveResult = { saved: true; template: LoadedTemplate; version: number } | { saved: false; problems: string[] };
 
-/** Check a definition and, when nothing is wrong, save it as `<id>/template.yaml`. */
-export async function saveTemplate(id: string, definition: string, replace: boolean): Promise<SaveResult> {
-  if (!canSaveTemplates()) throw new EngineError("Templates can't be saved on this server yet", 501);
-  if (!TEMPLATE_ID.test(id) || id === SHARED_DIR) {
-    return { saved: false, problems: [`"${id}" can't be a template id: use lowercase letters, digits and dashes`] };
+/**
+ * Check a definition and, when nothing is wrong, save it as the template's
+ * next version. Changing an existing template takes the version that was read
+ * (`basedOn`), so nobody overwrites a change they haven't seen.
+ */
+export async function saveTemplate(
+  id: string,
+  definition: string,
+  basedOn: number | undefined,
+  author: { id: string; name: string }
+): Promise<SaveResult> {
+  const refuse = (...problems: string[]): SaveResult => ({ saved: false, problems });
+  if (!TEMPLATE_ID.test(id) || id.length > MAX_ID_LENGTH || id === SHARED_DIR) {
+    return refuse(`"${id}" can't be a template id: use up to ${MAX_ID_LENGTH} lowercase letters, digits and dashes`);
   }
-  if (definition.length > MAX_LENGTH) return { saved: false, problems: ["the template is too long"] };
+  if (definition.length > MAX_LENGTH) return refuse("the template is too long");
 
   const root = path.join(templatesRoot(), id);
-  const file = path.join(root, DEFINITION_FILE);
-  const replaced = await exists(root);
-  if (replaced && !(await exists(file))) {
-    return { saved: false, problems: [`"${id}" is a template made by a developer and can't be changed here: choose another id`] };
+  if (await exists(root)) return refuse(`"${id}" is a template made by a developer and can't be changed here: choose another id`);
+
+  const current = (await latestDefinition(id))?.number;
+  if (current !== undefined && basedOn === undefined) {
+    return refuse(`a template "${id}" already exists: choose another id. To change that one, if the person asked for it, read it with get_template_source first`);
   }
-  if (replaced && !replace) {
-    return { saved: false, problems: [`a template "${id}" already exists: choose another id, or pass replace: true if the person wants to change that one`] };
-  }
+  if (current !== basedOn) return refuse(CHANGED_MEANWHILE);
 
   let template: LoadedTemplate;
   try {
-    template = await buildSimpleTemplate(id, root, parseYaml(definition));
+    template = await loadSavedTemplate(id, root, definition);
   } catch (error) {
-    return { saved: false, problems: [(error as Error).message] };
+    return refuse((error as Error).message);
   }
   const problems = [
     ...checkSimpleTemplate(template),
     ...(await missingPictures(template)),
     ...(await unknownSourceNames(template)),
   ];
-  if (problems.length) return { saved: false, problems };
+  if (problems.length) return refuse(...problems);
 
-  await fs.mkdir(root, { recursive: true });
-  // Written aside then moved, so a reader never sees half a file.
-  const temporary = `${file}.new`;
-  await fs.writeFile(temporary, definition, "utf-8");
-  await fs.rename(temporary, file);
-  forgetTemplate(id);
-  return { saved: true, template, replaced };
+  const version = (current ?? 0) + 1;
+  if (!(await insertDefinition(id, version, definition, author))) return refuse(CHANGED_MEANWHILE);
+  return { saved: true, template, version };
 }
 
-/** The YAML of a single-file template, to change it. */
-export async function readDefinition(template: LoadedTemplate): Promise<string> {
-  if (!template.inline) throw new EngineError(`"${template.id}" was made by a developer and can't be changed here`, 400);
-  return fs.readFile(path.join(template.paths.root, DEFINITION_FILE), "utf-8");
+export interface TemplateSource {
+  definition: string;
+  /** Null for a template of the repo, which can be read but not changed here. */
+  version: number | null;
+  /** The one to pass to saveTemplate, also when an older one was read. */
+  versionInUse: number | null;
+  savedBy: string | null;
+  savedAt: string | null;
+}
+
+/** The YAML of a single-file template: the version in use, or an older one. */
+export async function readTemplateSource(id: string, version?: number): Promise<TemplateSource> {
+  const template = await loadTemplate(id);
+  if (!template.inline) throw new EngineError(`"${id}" was made by a developer and can't be read here`, 400);
+  if (await exists(template.paths.root)) {
+    const definition = await fs.readFile(path.join(template.paths.root, DEFINITION_FILE), "utf-8");
+    return { definition, version: null, versionInUse: null, savedBy: null, savedAt: null };
+  }
+  const [saved, inUse] = await Promise.all([latestDefinition(id, version), latestDefinition(id)]);
+  if (!saved || !inUse) throw new EngineError(`"${id}" has no version ${version}`, 404);
+  return { definition: saved.definition, version: saved.number, versionInUse: inUse.number, savedBy: saved.createdByName, savedAt: saved.createdAt.toISOString() };
 }
