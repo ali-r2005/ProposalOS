@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import puppeteer from "puppeteer-core";
-import chromium from "@sparticuz/chromium";
+import { launchBrowser } from "@/lib/engine/renderer/browser";
 import { getProposal } from "@/lib/proposal-store";
 import { extractTokenFromRequest } from "@/lib/auth/context";
 
@@ -18,7 +17,7 @@ export const maxDuration = 60;
 export async function GET( request: Request,{ params }: { params: Promise<{ id: string }> } ) {
   const { id } = await params;
 
-  let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
+  let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
   try {
     // Extract auth token from request for puppeteer to use
     const token = extractTokenFromRequest(request);
@@ -32,11 +31,7 @@ export async function GET( request: Request,{ params }: { params: Promise<{ id: 
     const origin = new URL(request.url).origin;
     const pageUrl = `${origin}/api/proposals/${encodeURIComponent(id)}`;
 
-    browser = await puppeteer.launch({
-      args: chromium.args,
-      executablePath: await chromium.executablePath(),
-      headless: chromium.headless,
-    });
+    browser = await launchBrowser();
     const page = await browser.newPage();
     // Pass auth token to puppeteer so it can access protected routes
     await page.setExtraHTTPHeaders({

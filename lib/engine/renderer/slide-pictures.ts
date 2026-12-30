@@ -1,5 +1,4 @@
-import puppeteer from "puppeteer-core";
-import chromium from "@sparticuz/chromium";
+import { launchBrowser } from "@/lib/engine/renderer/browser";
 
 /** Half size: enough to judge a layout, light enough to send several. */
 const SCALE = 0.5;
@@ -10,11 +9,7 @@ const LOAD_TIMEOUT_MS = 30_000;
  * `origin` is this app's address, which the document's images are relative to.
  */
 export async function slidePictures(html: string, origin: string, indexes: number[]): Promise<Array<{ index: number; jpeg: string }>> {
-  const browser = await puppeteer.launch({
-    args: chromium.args,
-    executablePath: await chromium.executablePath(),
-    headless: chromium.headless,
-  });
+  const browser = await launchBrowser();
   try {
     const page = await browser.newPage();
     // Wide enough for the slides to show at their true size (see theme-loader.ts).
