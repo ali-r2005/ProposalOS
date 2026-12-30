@@ -33,6 +33,7 @@ import {
 } from "@/lib/proposal-store";
 import type { AuthUser } from "@/lib/auth/session";
 import type { FormField, FormGroup, LoadedTemplate } from "@/lib/engine/types";
+import { VISUAL_EDITOR_ENABLED } from "@/lib/features";
 import { toErrorResponse } from "@/lib/utils/error-handler";
 
 /**
@@ -48,7 +49,7 @@ import { toErrorResponse } from "@/lib/utils/error-handler";
 const SERVER_INSTRUCTIONS = `ProposalOS generates presentation proposals from templates.
 Typical flow: list_templates → get_template_form (learn the field keys) → optionally prefill_form (e.g. from a CRM record) → ask the user for missing required values → create_proposal.
 When get_template_form returns a "guide", it is the template team's instructions for Claude (questions to ask, how to write the creative fields): follow it.
-To change a proposal: get_proposal → update_proposal. Changing values re-renders the slides from the template, which discards edits made by hand in the visual editor, so tell the user before doing it.
+To change a proposal: get_proposal → update_proposal. Changing values re-renders the slides from the template, which discards layout changes made by hand on the slides, so tell the user before doing it.
 Values are keyed by the form field "key". Image fields take image URLs.
 prefill_form can also return "keep": the keys of values that are not form fields but link the proposal to the record it came from. Always pass those values to create_proposal, unchanged, with the others.
 Always give the user the links returned by create_proposal / update_proposal.
@@ -174,7 +175,7 @@ function links(origin: string, proposalId: string): Record<string, string> {
   return {
     open: `${origin}/proposal/${proposalId}`,
     editValues: `${origin}/proposal/${proposalId}/edit`,
-    visualEditor: `${origin}/proposal/${proposalId}/design`,
+    ...(VISUAL_EDITOR_ENABLED ? { visualEditor: `${origin}/proposal/${proposalId}/design` } : {}),
     pdf: `${origin}/api/proposals/${proposalId}/pdf`,
   };
 }
@@ -328,7 +329,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
     {
       title: "Create a proposal",
       description:
-        "Generate a new proposal from a template and save it. Returns its id and links (open, edit values, visual editor, PDF).",
+        "Generate a new proposal from a template and save it. Returns its id and links (open, edit values, PDF).",
       inputSchema: {
         templateId: z.string(),
         values: valuesSchema,
@@ -443,7 +444,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
       description: [
         "Change a proposal's title, language and/or values.",
         "A title-only change never touches the slides.",
-        "Changing values or the language re-renders every slide from the template, which DISCARDS edits made by hand in the visual editor: tell the user and get their OK, then pass rebuild: true.",
+        "Changing values or the language re-renders every slide from the template, which DISCARDS layout changes made by hand on the slides: tell the user and get their OK, then pass rebuild: true.",
         "mode \"rerender\" (default) applies the changes as they are and redraws the slides: AI-written text and other computed values are kept, including your own edits to them (computed keys from get_proposal with includeComputed). Use it for almost every change.",
         "mode \"regenerate\" re-runs the template's providers and AI (slower, costs an AI call, replaces AI text and any hand edits to it). Use it only when the user wants AI text rewritten or computed/fetched values recalculated from changed inputs. It is the default when the language changes, so AI text follows the new language, and for templates that recompute on edit (their slides are computed from the fields, with no AI text).",
       ].join(" "),
@@ -466,7 +467,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
         const rerenders = hasChanges || lang !== undefined;
         if (rerenders && rebuild !== true) {
           return fail(
-            "Not changed. Changing values or the language rebuilds all slides and discards hand edits made in the visual editor. Ask the user, then call again with rebuild: true."
+            "Not changed. Changing values or the language rebuilds all slides and discards layout changes made by hand on the slides. Ask the user, then call again with rebuild: true."
           );
         }
         if (hasChanges && containsMarker(changes)) {

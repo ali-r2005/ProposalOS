@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
+import { VISUAL_EDITOR_ENABLED } from "@/lib/features";
 import { http, toErrorMessage } from "@/lib/utils/http";
 import { useEditableProposalName } from "@/components/useProposalName";
 import ProposalNameField from "@/components/ProposalNameField";
@@ -66,12 +67,14 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
           >
             Edit proposal
           </Link>
-          <Link
-            href={`/proposal/${proposalId}/design`}
-            className="rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-xs"
-          >
-            Visual editor
-          </Link>
+          {VISUAL_EDITOR_ENABLED && (
+            <Link
+              href={`/proposal/${proposalId}/design`}
+              className="rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-xs"
+            >
+              Visual editor
+            </Link>
+          )}
           <a
             href={`/api/proposals/${proposalId}`}
             target="_blank"

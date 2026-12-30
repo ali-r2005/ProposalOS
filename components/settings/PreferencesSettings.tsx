@@ -3,6 +3,7 @@
 import { useLocale } from '@/components/LocaleProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import { useUserSettings } from '@/components/useUserSettings';
+import { VISUAL_EDITOR_ENABLED } from '@/lib/features';
 import { LOCALES, type Locale } from '@/lib/i18n/t';
 import { AUTOSAVE_INTERVALS, FORM_AUTOSAVE_INTERVALS, type UserSettings } from '@/lib/settings';
 import { toErrorMessage } from '@/lib/utils/http';
@@ -64,39 +65,41 @@ export default function PreferencesSettings() {
         </div>
       </SettingsCard>
 
-      <SettingsCard title={t('settings.editor.title')} action={<NoticeText notice={notice} />}>
-        <label className="flex items-start gap-3 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={settings.autosaveEnabled}
-            disabled={loading}
-            onChange={(e) => save({ autosaveEnabled: e.target.checked })}
-            className="mt-1 h-4 w-4 accent-[var(--app-accent)] disabled:opacity-50"
-          />
-          <span>
-            <span className="block text-sm font-medium text-[var(--app-text)]">{t('settings.editor.autosave')}</span>
-            <span className="block text-sm text-[var(--app-muted)]">{t('settings.editor.autosaveHint')}</span>
-          </span>
-        </label>
+      {VISUAL_EDITOR_ENABLED && (
+        <SettingsCard title={t('settings.editor.title')} action={<NoticeText notice={notice} />}>
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.autosaveEnabled}
+              disabled={loading}
+              onChange={(e) => save({ autosaveEnabled: e.target.checked })}
+              className="mt-1 h-4 w-4 accent-[var(--app-accent)] disabled:opacity-50"
+            />
+            <span>
+              <span className="block text-sm font-medium text-[var(--app-text)]">{t('settings.editor.autosave')}</span>
+              <span className="block text-sm text-[var(--app-muted)]">{t('settings.editor.autosaveHint')}</span>
+            </span>
+          </label>
 
-        {settings.autosaveEnabled && (
-          <div className="mt-4 pl-7 sm:max-w-xs">
-            <Field label={t('settings.editor.intervalLabel')} hint={t('settings.editor.intervalHint')} htmlFor="autosave-interval">
-              <select
-                id="autosave-interval"
-                value={settings.autosaveIntervalMs}
-                disabled={loading}
-                onChange={(e) => save({ autosaveIntervalMs: Number(e.target.value) })}
-                className={inputClass}
-              >
-                {AUTOSAVE_INTERVALS.map((option) => (
-                  <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
-                ))}
-              </select>
-            </Field>
-          </div>
-        )}
-      </SettingsCard>
+          {settings.autosaveEnabled && (
+            <div className="mt-4 pl-7 sm:max-w-xs">
+              <Field label={t('settings.editor.intervalLabel')} hint={t('settings.editor.intervalHint')} htmlFor="autosave-interval">
+                <select
+                  id="autosave-interval"
+                  value={settings.autosaveIntervalMs}
+                  disabled={loading}
+                  onChange={(e) => save({ autosaveIntervalMs: Number(e.target.value) })}
+                  className={inputClass}
+                >
+                  {AUTOSAVE_INTERVALS.map((option) => (
+                    <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          )}
+        </SettingsCard>
+      )}
 
       <SettingsCard title={t('settings.form.title')} action={<NoticeText notice={notice} />}>
         <label className="flex items-start gap-3 cursor-pointer">
