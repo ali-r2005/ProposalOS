@@ -24,6 +24,10 @@ const en = {
 
   "nav.stats": "Statistics",
   "nav.test": "🧪 TEST",
+  "new.creating": "Creating your proposal…",
+  "new.creatingHint": "It opens by itself in a few seconds.",
+  "new.failed": "The proposal could not be created",
+  "new.retry": "Try again",
   "test.title": "TEST: from a deal to a proposal",
   "test.banner": "This is a test page",
   "test.bannerDetail": "We try the new way of making proposals here. Nothing is saved, nothing is sent to a client, and the CRM is only read.",
@@ -354,6 +358,10 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
 
     "nav.stats": "Statistiques",
     "nav.test": "🧪 TEST",
+    "new.creating": "Création de votre proposition…",
+    "new.creatingHint": "Elle s'ouvre toute seule dans quelques secondes.",
+    "new.failed": "La proposition n'a pas pu être créée",
+    "new.retry": "Réessayer",
     "test.title": "TEST : d'une affaire à une proposition",
     "test.banner": "Ceci est une page de test",
     "test.bannerDetail": "On essaie ici la nouvelle façon de créer des propositions. Rien n'est enregistré, rien n'est envoyé au client, et le CRM est seulement lu.",

@@ -20,6 +20,9 @@ export interface ProviderRecords {
   /** What one record is called, shown to people (e.g. "CRM deal"). */
   label: string;
   list(): Promise<Array<{ id: string; label: string }>>;
+  /** One record: the name to give a proposal made from it and, when it has
+   *  one, its language. Null when there is no such record. */
+  get(id: string): Promise<{ label: string; lang?: string } | null>;
 }
 
 /** Runtime guard so a malformed provider file fails loudly, not silently. */
