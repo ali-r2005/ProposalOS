@@ -35,42 +35,42 @@ export default function ClaudeHandover({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      window.prompt(t("test.claude.copy"), request);
+      window.prompt(t("try.claude.copy"), request);
     }
   }
 
   function use() {
     const read = readClaudeAnswer(answer, groups);
     if (!read || Object.keys(read).length === 0) {
-      setMessage({ ok: false, text: t("test.claude.unreadable") });
+      setMessage({ ok: false, text: t("try.claude.unreadable") });
       return;
     }
     onAnswer(read);
     setAnswer("");
     const added = groups.flatMap((group) => group.fields).filter((field) => field.key in read);
-    setMessage({ ok: true, text: t("test.claude.used", { fields: names(added) }) });
+    setMessage({ ok: true, text: t("try.claude.used", { fields: names(added) }) });
   }
 
   return (
     <section className="rounded-xl border border-[var(--app-border)] p-4">
-      <h2 className="text-lg font-semibold">{t("test.claude.title")}</h2>
-      {complete && !message && <p className="mt-2 text-sm text-[var(--app-muted)]">{t("test.claude.nothing")}</p>}
+      <h2 className="text-lg font-semibold">{t("try.claude.title")}</h2>
+      {complete && !message && <p className="mt-2 text-sm text-[var(--app-muted)]">{t("try.claude.nothing")}</p>}
       {!complete && (
         <>
           <ul className="mt-2 space-y-1 text-sm text-[var(--app-muted)]">
-            {write.length > 0 && <li>{t("test.claude.writes", { fields: names(write) })}</li>}
-            {ask.length > 0 && <li>{t("test.claude.asks", { fields: names(ask) })}</li>}
+            {write.length > 0 && <li>{t("try.claude.writes", { fields: names(write) })}</li>}
+            {ask.length > 0 && <li>{t("try.claude.asks", { fields: names(ask) })}</li>}
           </ul>
-          <p className="mt-4 text-sm font-medium">{t("test.claude.step1")}</p>
+          <p className="mt-4 text-sm font-medium">{t("try.claude.step1")}</p>
           <button
             type="button"
             onClick={copy}
             className="mt-2 rounded-lg bg-[var(--app-accent)] px-4 py-2 text-sm font-semibold text-white"
           >
-            {copied ? t("test.claude.copied") : t("test.claude.copy")}
+            {copied ? t("try.claude.copied") : t("try.claude.copy")}
           </button>
           <label className="mt-4 block text-sm font-medium">
-            {t("test.claude.step2")}
+            {t("try.claude.step2")}
             <textarea
               rows={5}
               value={answer}
@@ -84,7 +84,7 @@ export default function ClaudeHandover({
             disabled={!answer.trim()}
             className="mt-2 rounded-lg border border-[var(--app-accent)] px-4 py-2 text-sm font-semibold text-[var(--app-accent)] disabled:opacity-40"
           >
-            {t("test.claude.use")}
+            {t("try.claude.use")}
           </button>
         </>
       )}

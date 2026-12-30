@@ -47,7 +47,7 @@ function parsedLike(original: unknown, text: string): string | number {
 
 /** True while a value is being typed on a slide of `doc`. */
 export function isEditingSlideText(doc: Document | null | undefined): boolean {
-  return Boolean(doc?.activeElement?.hasAttribute("data-slide-edit"));
+  return Boolean(doc?.activeElement?.hasAttribute("contenteditable"));
 }
 
 /**

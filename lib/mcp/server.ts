@@ -623,7 +623,7 @@ function registerTemplateTools(server: McpServer, origin: string, user: AuthUser
           ...(notTold.length
             ? { warning: `The template is saved, but could not be added to the list of templates in: ${notTold.join(", ")}. Tell the person; saving it again tries again.` }
             : {}),
-          testLink: `${origin}/test?template=${encodeURIComponent(templateId)}`,
+          testLink: `${origin}/templates/${encodeURIComponent(templateId)}/try`,
           next: "Call preview_template and look at every slide before giving the person the test link.",
         });
       })

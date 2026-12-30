@@ -5,7 +5,7 @@ import { http, toErrorMessage } from "@/lib/utils/http";
 import { useLocale } from "@/components/LocaleProvider";
 import type { FormField, FormGroup, TemplateSummary } from "@/lib/engine/types";
 import { isEmptyValue, type FormValues } from "@/lib/forms/claude-request";
-import ClaudeHandover from "@/components/test/ClaudeHandover";
+import ClaudeHandover from "@/components/ClaudeHandover";
 
 interface RecordList {
   param: string;
@@ -32,14 +32,13 @@ const TYPING_PAUSE_MS = 500;
 const LINE_TYPES = new Set(["text", "number", "email", "url", "textarea"]);
 
 /**
- * Pick a template and a record, and see its slides at once: values come from
+ * Pick a record and see the template's slides at once: values come from
  * the template's source, then from Claude, then from what a person types.
  * Knows nothing about any template or CRM; it only shows the form's fields.
  */
-export default function TestWorkbench() {
+export default function TryTemplate({ templateId }: { templateId: string }) {
   const { t } = useLocale();
-  const [templates, setTemplates] = useState<TemplateSummary[] | null>(null);
-  const [templateId, setTemplateId] = useState("");
+  const [template, setTemplate] = useState<TemplateSummary | null>(null);
   const [language, setLanguage] = useState("");
   const [list, setList] = useState<RecordList | null>(null);
   const [recordId, setRecordId] = useState("");
@@ -52,29 +51,25 @@ export default function TestWorkbench() {
   const [preview, setPreview] = useState<{ html: string; slides: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const template = templates?.find((candidate) => candidate.id === templateId);
-
   useEffect(() => {
     http
       .get<TemplateSummary[]>("/api/templates")
       .then(({ data }) => {
-        const usable = data.filter((candidate) => candidate.source);
-        setTemplates(usable);
-        // A link can open the page on one template: /test?template=<id>.
-        const asked = new URLSearchParams(window.location.search).get("template");
-        const first = usable.find((candidate) => candidate.id === asked) ?? usable[0];
-        if (first) {
-          setTemplateId(first.id);
-          setLanguage(first.lang);
+        const found = data.find((candidate) => candidate.id === templateId);
+        if (!found?.source) {
+          setError(t("try.notPossible"));
+          return;
         }
+        setTemplate(found);
+        setLanguage(found.lang);
       })
-      .catch((err) => setError(toErrorMessage(err, t("test.loadFailed"))));
+      .catch((err) => setError(toErrorMessage(err, t("try.loadFailed"))));
     // Once, on arrival: a change of interface language must not reset the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (!templateId) return;
+    if (!template) return;
     let current = true;
     const base = `/api/templates/${encodeURIComponent(templateId)}`;
     Promise.all([http.get<{ forms: FormGroup[] }>(`${base}/forms`), http.get<RecordList>(`${base}/records`)])
@@ -83,11 +78,11 @@ export default function TestWorkbench() {
         setGroups(forms.data.forms);
         setList(records.data);
       })
-      .catch((err) => current && setError(toErrorMessage(err, t("test.loadFailed"))));
+      .catch((err) => current && setError(toErrorMessage(err, t("try.loadFailed"))));
     return () => {
       current = false;
     };
-  }, [templateId, t]);
+  }, [template, templateId, t]);
 
   // The record's values, again when the language changes (they can be translated).
   useEffect(() => {
@@ -99,7 +94,7 @@ export default function TestWorkbench() {
         params: { [list.param]: recordId, lang: language },
       })
       .then(({ data }) => current && setFromSource(data))
-      .catch((err) => current && setError(toErrorMessage(err, t("test.loadFailed"))));
+      .catch((err) => current && setError(toErrorMessage(err, t("try.loadFailed"))));
     return () => {
       current = false;
     };
@@ -124,7 +119,7 @@ export default function TestWorkbench() {
           setPreview(data);
           setError(null);
         })
-        .catch((err) => current && setError(toErrorMessage(err, t("test.previewFailed"))));
+        .catch((err) => current && setError(toErrorMessage(err, t("try.previewFailed"))));
     }, TYPING_PAUSE_MS);
     return () => {
       current = false;
@@ -141,14 +136,6 @@ export default function TestWorkbench() {
     setError(null);
   }
 
-  function chooseTemplate(id: string) {
-    clearRecord();
-    setRecordId("");
-    setList(null);
-    setTemplateId(id);
-    setLanguage(templates?.find((candidate) => candidate.id === id)?.lang ?? "");
-  }
-
   function type(key: string, text: string) {
     setTyped(({ [key]: _previous, ...rest }) => (text ? { ...rest, [key]: text } : rest));
   }
@@ -159,23 +146,18 @@ export default function TestWorkbench() {
     return isEmptyValue(fromSource?.[key]) ? "nobody" : "source";
   }
 
-  if (templates?.length === 0) return <p className="text-[var(--app-muted)]">{t("test.noTemplates")}</p>;
-
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-[1fr_2fr_auto]">
+      <header>
+        <h1 className="text-2xl font-bold tracking-tight">
+          {t("try.title")}
+          {template && ` : ${template.name}`}
+        </h1>
+        <p className="mt-1 text-sm text-[var(--app-muted)]">{t("try.hint")}</p>
+      </header>
+      <div className="grid gap-4 md:grid-cols-[1fr_auto]">
         <label className="text-sm">
-          <span className="mb-1 block font-medium">{t("test.template")}</span>
-          <select className={inputClass} value={templateId} onChange={(event) => chooseTemplate(event.target.value)}>
-            {(templates ?? []).map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="text-sm">
-          <span className="mb-1 block font-medium">{list?.label ?? t("test.loading")}</span>
+          <span className="mb-1 block font-medium">{list?.label ?? t("try.loading")}</span>
           <select
             className={inputClass}
             value={recordId}
@@ -186,7 +168,7 @@ export default function TestWorkbench() {
             }}
           >
             <option value="" disabled>
-              {t("test.pick")}
+              {t("try.pick")}
             </option>
             {(list?.records ?? []).map((record) => (
               <option key={record.id} value={record.id}>
@@ -196,7 +178,7 @@ export default function TestWorkbench() {
           </select>
         </label>
         <label className="text-sm">
-          <span className="mb-1 block font-medium">{t("test.language")}</span>
+          <span className="mb-1 block font-medium">{t("try.language")}</span>
           <select className={inputClass} value={language} onChange={(event) => setLanguage(event.target.value)}>
             {(template?.languages ?? []).map((code) => (
               <option key={code} value={code}>
@@ -212,14 +194,14 @@ export default function TestWorkbench() {
           {error}
         </p>
       )}
-      {!recordId && <p className="text-[var(--app-muted)]">{t("test.start")}</p>}
-      {recordId && !values && !error && <p className="text-[var(--app-muted)]">{t("test.loading")}</p>}
+      {!recordId && !error && <p className="text-[var(--app-muted)]">{t("try.start")}</p>}
+      {recordId && !values && !error && <p className="text-[var(--app-muted)]">{t("try.loading")}</p>}
 
       {values && (
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <div className="space-y-6">
             <section>
-              <h2 className="mb-3 text-lg font-semibold">{t("test.contents")}</h2>
+              <h2 className="mb-3 text-lg font-semibold">{t("try.contents")}</h2>
               <ul className="divide-y divide-[var(--app-border)] rounded-xl border border-[var(--app-border)]">
                 {groups
                   .flatMap((group) => group.fields)
@@ -246,11 +228,11 @@ export default function TestWorkbench() {
           </div>
           <section className="lg:sticky lg:top-6">
             <h2 className="mb-3 text-lg font-semibold">
-              {preview ? t("test.slides", { count: preview.slides }) : t("test.loading")}
+              {preview ? t("try.slides", { count: preview.slides }) : t("try.loading")}
             </h2>
             {preview && (
               <iframe
-                title={t("test.title")}
+                title={t("try.title")}
                 srcDoc={preview.html}
                 sandbox="allow-scripts"
                 className="h-[80vh] w-full rounded-xl border border-[var(--app-border)]"
@@ -283,7 +265,7 @@ function FieldRow({
       <div className="flex items-start justify-between gap-3">
         <span className="font-medium">{field.label}</span>
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${BADGE[origin]}`}>
-          {t(`test.from.${origin}`)}
+          {t(`try.from.${origin}`)}
         </span>
       </div>
       {editable ? (
@@ -291,13 +273,13 @@ function FieldRow({
           aria-label={field.label}
           className={`${inputClass} mt-1.5`}
           value={typedText}
-          placeholder={field.type === "url" ? t("test.pictureLink") : t("test.typeHere")}
+          placeholder={field.type === "url" ? t("try.pictureLink") : t("try.typeHere")}
           onChange={(event) => onType(event.target.value)}
         />
       ) : (
         !isEmptyValue(value) && (
           <p className="mt-0.5 line-clamp-3 whitespace-pre-line break-words text-[var(--app-muted)]">
-            {Array.isArray(value) ? t("test.items", { count: value.length }) : String(value)}
+            {Array.isArray(value) ? t("try.items", { count: value.length }) : String(value)}
           </p>
         )
       )}

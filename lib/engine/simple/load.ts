@@ -4,7 +4,6 @@ import type { FormGroup, I18nDictionary, InlineTemplate, LoadedTemplate } from "
 import { parseYaml } from "@/lib/utils/yaml-parser";
 import { parseBrand, parseOwnBrand, parseTemplate, type BrandDefinition, type SlideDefinition, type TemplateDefinition } from "./definition";
 import { PREFILL_PLUGIN } from "./prefill";
-import { markFields } from "./slide-fields";
 
 /** The one file of a single-file template. */
 export const DEFINITION_FILE = "template.yaml";
@@ -69,7 +68,6 @@ function toLoadedTemplate(
   definition: TemplateDefinition,
   brand: BrandDefinition
 ): LoadedTemplate {
-  const keys = new Set(definition.slides.flatMap((slide) => slide.form?.fields.map((field) => field.key) ?? []));
   return {
     id,
     manifest: {
@@ -112,7 +110,7 @@ function toLoadedTemplate(
     tokensCss: tokensCss(brand),
     i18n: dictionaries(definition),
     inline: {
-      components: Object.fromEntries(definition.slides.map((slide) => [slide.id, markFields(slide.html, keys)])),
+      components: Object.fromEntries(definition.slides.map((slide) => [slide.id, slide.html])),
       forms: formSteps(definition.slides),
       prefill: prefill(definition),
       guide: definition.guide,

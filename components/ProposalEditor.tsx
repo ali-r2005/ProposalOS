@@ -6,13 +6,15 @@ import { VISUAL_EDITOR_ENABLED } from "@/lib/features";
 import { http, toErrorMessage } from "@/lib/utils/http";
 import { ContextEditor } from "@/components/ContextValueEditor";
 import ProposalFields from "@/components/ProposalFields";
-import ClaudeHandover from "@/components/test/ClaudeHandover";
+import ClaudeHandover from "@/components/ClaudeHandover";
 import { useEditableProposalName } from "@/components/useProposalName";
 import ProposalNameField from "@/components/ProposalNameField";
 import type { FormGroup } from "@/lib/engine/types";
 import type { FormValues } from "@/lib/forms/claude-request";
 import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { useUserSettings } from "@/components/useUserSettings";
+import { enableSlideMarkEditing, writeAt } from "@/components/slideMarkEditing";
+import { useLocale } from "@/components/LocaleProvider";
 import { enableSlideTextEditing, isEditingSlideText } from "@/components/slideTextEditing";
 
 const PANEL_DEFAULT = 420;
@@ -34,6 +36,7 @@ function clampPanel(width: number): number {
 }
 
 export default function ProposalEditor({ proposalId }: { proposalId: string }) {
+  const { t } = useLocale();
   const proposalName = useEditableProposalName(proposalId);
   // Autosave is a per-account preference (Settings → Preferences → Edit page).
   const { settings } = useUserSettings();
@@ -193,6 +196,12 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     updateValues({ [key]: value }, true);
   }
 
+  /** A text typed on a slide of a single-file template: `path` leads to it in
+   *  the values, or in the texts of the template changed for this proposal. */
+  function updateOnSlide([key, ...rest]: string[], value: unknown) {
+    updateValues({ [key]: writeAt(latest.current?.[key], rest, value) }, formKeys.includes(key));
+  }
+
   /** `byPerson` is false for texts pasted from Claude. */
   function updateValues(changes: Record<string, unknown>, byPerson: boolean) {
     setContext((prev) => {
@@ -257,6 +266,16 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       const doc = iframeRef.current?.contentDocument;
       if (!doc || doc.readyState !== "complete" || !latest.current) return;
       const accent = getComputedStyle(document.documentElement).getPropertyValue("--app-accent").trim();
+      if (form) {
+        stopSlideEditing.current = enableSlideMarkEditing(doc, {
+          accent: accent || "currentColor",
+          hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal") },
+          values: () => latest.current ?? {},
+          onEdit: updateOnSlide,
+          onReveal: revealField,
+        });
+        return;
+      }
       stopSlideEditing.current = enableSlideTextEditing(doc, latest.current, {
         accent: accent || "currentColor",
         onEdit: updateKey,
@@ -354,6 +373,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           {loading && <p className="text-sm text-[var(--app-muted)]">Loading context…</p>}
           {context && form ? (
             <div className="space-y-8">
+              <p className="rounded-lg border border-[var(--app-border)] px-3 py-2 text-sm">{t("edit.slides")}</p>
               <ProposalFields groups={form.groups} values={context} fromSource={fromSource} onChange={updateKey} />
               <ClaudeHandover
                 templateName={form.templateName}
@@ -385,7 +405,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           key={previewKey}
           onLoad={onPreviewLoad}
           title="Proposal preview"
-          src={`/api/proposals/${proposalId}`}
+          src={`/api/proposals/${proposalId}/editable`}
           // While dragging, the iframe would swallow the pointer events.
           className={`w-full flex-1 border-0 bg-[#333] ${resizing ? "pointer-events-none" : ""}`}
         />

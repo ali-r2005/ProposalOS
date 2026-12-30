@@ -25,12 +25,13 @@ export interface GenerateResult {
  * one re-runs providers/AI, so hand-edited or previously-fetched data survives.
  *
  * Components render in `lang` (template default when absent or not supported)
- * and read that language's static text as `t`.
+ * and read that language's static text as `t`. `editable` is for the Edit page.
  */
 export async function renderFromContext(
   template: LoadedTemplate,
   context: BusinessContext,
-  lang: string | null | undefined
+  lang: string | null | undefined,
+  options: { editable?: boolean } = {}
 ): Promise<{ html: string; slides: number }> {
   const localized = withLanguage(template, context, lang);
   const slides: RenderedSlide[] = [];
@@ -38,7 +39,7 @@ export async function renderFromContext(
     const instances = expand(section, localized);
     for (const data of instances) {
       try {
-        const html = await renderComponent(template, section.component, data);
+        const html = await renderComponent(template, section.component, data, options.editable);
         slides.push({ sectionId: section.id, component: section.component, html });
       } catch (error) {
         // A missing/broken component shouldn't sink the whole presentation.

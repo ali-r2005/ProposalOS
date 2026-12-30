@@ -1,14 +1,27 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useLocale } from '@/components/LocaleProvider';
+import type { TemplateSummary } from '@/lib/engine/types';
+import { http } from '@/lib/utils/http';
 
 export default function TemplateSidebar({ templateId }: { templateId: string }) {
   const pathname = usePathname();
   const { t } = useLocale();
+  const [canTry, setCanTry] = useState(false);
+
+  // Only a template filled from a source (the CRM) can be tried on a record.
+  useEffect(() => {
+    http
+      .get<TemplateSummary[]>('/api/templates')
+      .then(({ data }) => setCanTry(data.some((template) => template.id === templateId && template.source)))
+      .catch(() => setCanTry(false));
+  }, [templateId]);
   const tabs = [
     { href: `/templates/${templateId}/new`, label: t('sidebar.new') },
+    ...(canTry ? [{ href: `/templates/${templateId}/try`, label: t('try.title') }] : []),
     { href: `/templates/${templateId}/history`, label: t('sidebar.history') },
     { href: `/templates/${templateId}/admin`, label: t('sidebar.admin') },
   ];

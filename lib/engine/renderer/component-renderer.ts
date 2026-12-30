@@ -1,6 +1,7 @@
 import path from "path";
 import { promises as fs } from "fs";
 import type { BusinessContext, LoadedComponent, LoadedTemplate } from "@/lib/engine/types";
+import { renderSlideTexts } from "@/lib/engine/simple/slide-text";
 import { render } from "./handlebars-engine";
 import { EngineError } from "@/lib/utils/error-handler";
 
@@ -64,12 +65,15 @@ export async function loadComponent(
   return component;
 }
 
-/** Load a component and inject slide data via Handlebars. */
+/** Load a component and inject slide data via Handlebars. `editable` marks the
+ *  texts of a single-file template for the Edit page. */
 export async function renderComponent(
   template: LoadedTemplate,
   componentId: string,
-  data: BusinessContext
+  data: BusinessContext,
+  editable = false
 ): Promise<string> {
   const component = await loadComponent(template, componentId);
-  return render(component.html, data);
+  const edited = template.inline ? renderSlideTexts(template, componentId, component.html, data, editable) : null;
+  return edited ?? render(component.html, data);
 }
