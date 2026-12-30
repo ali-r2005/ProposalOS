@@ -49,6 +49,7 @@ Typical flow: list_templates → get_template_form (learn the field keys) → op
 When get_template_form returns a "guide", it is the template team's instructions for Claude (questions to ask, how to write the creative fields): follow it.
 To change a proposal: get_proposal → update_proposal. Changing values re-renders the slides from the template, which discards edits made by hand in the visual editor, so tell the user before doing it.
 Values are keyed by the form field "key". Image fields take image URLs.
+prefill_form can also return "keep": the keys of values that are not form fields but link the proposal to the record it came from. Always pass those values to create_proposal, unchanged, with the others.
 Always give the user the links returned by create_proposal / update_proposal.
 To make a new template or change one, call get_template_guide first and follow it.`;
 
@@ -130,6 +131,17 @@ function formKeys(groups: FormGroup[]): Set<string> {
   return new Set(groups.flatMap((g) => g.fields.map((f) => f.key)));
 }
 
+/** Values that are no form field: what a prefill plugin adds to remember the
+ *  record it read. They have to be saved with the proposal, or its link to
+ *  that record is lost. */
+function keysOutsideForm(groups: FormGroup[], values: Record<string, unknown>): string[] {
+  const keys = formKeys(groups);
+  return Object.keys(values).filter((key) => !keys.has(key));
+}
+
+const NOT_LINKED_WARNING =
+  'This proposal is not linked to any record. If its values came from a record (prefill_form), link it now: call update_proposal with the values that prefill_form listed in "keep" as changes, mode "rerender" and rebuild: true (safe here, nobody has edited the new slides yet). If it was made without a record, ignore this.';
+
 /** A template's optional guide for Claude (`claude-guide.md` in its folder),
  *  passed through as written: the engine never reads its content. */
 const GUIDE_FILE = "claude-guide.md";
@@ -175,7 +187,7 @@ function validationMessage(missing: string[], invalid: string[]): string {
 
 const valuesSchema = z
   .record(z.unknown())
-  .describe("Field values keyed by the form field `key`, as returned by get_template_form.");
+  .describe("Field values keyed by the form field `key`, as returned by get_template_form, plus the values prefill_form lists in \"keep\".");
 
 export function createMcpServer(origin: string, user: AuthUser): McpServer {
   const server = new McpServer(
@@ -282,7 +294,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
     {
       title: "Prefill form values",
       description:
-        "Run the template's prefill plugins (listed by get_template_form, e.g. reading a CRM record) and return the values they found. Nothing is saved; use the values in create_proposal. The parameters each plugin expects are given in its description (for example { \"deal\": \"<CRM deal id>\" }).",
+        "Run the template's prefill plugins (listed by get_template_form, e.g. reading a CRM record) and return the values they found. Nothing is saved; use the values in create_proposal, including the ones listed in \"keep\", unchanged: they link the proposal to its record. The parameters each plugin expects are given in its description (for example { \"deal\": \"<CRM deal id>\" }).",
       inputSchema: {
         templateId: z.string(),
         params: z.record(z.string()).describe("Parameters for the plugins, e.g. { \"deal\": \"CRM-DEAL-0042\" }"),
@@ -297,10 +309,14 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
           ...params,
           lang: resolveLanguage(template.manifest, lang),
         });
+        const keep = keysOutsideForm(await loadForms(template), values);
         return ok({
           values: compact(values),
+          ...(keep.length ? { keep } : {}),
           note: Object.keys(values).length
-            ? "Show these to the user and ask for any missing required fields before creating the proposal."
+            ? `Show these to the user and ask for any missing required fields before creating the proposal.${
+                keep.length ? ' Also pass the values listed in "keep" to create_proposal, unchanged: without them the proposal is not linked to its record.' : ""
+              }`
             : "The plugins returned nothing: check the parameters, or the template has no prefill plugins.",
         });
       })
@@ -328,6 +344,8 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
 
         const result = await generatePresentation(templateId, values, lang);
         const name = title?.trim() || undefined;
+        const unlinked =
+          (template.manifest.plugins ?? []).length > 0 && keysOutsideForm(groups, values).length === 0;
         await saveProposal(result.proposalId, templateId, result.html, result.context, name, result.lang);
         return ok({
           proposalId: result.proposalId,
@@ -336,6 +354,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
           slides: result.slides,
           createdBy: user.email,
           links: links(origin, result.proposalId),
+          ...(unlinked ? { warning: NOT_LINKED_WARNING } : {}),
         });
       })
   );
