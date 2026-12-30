@@ -46,7 +46,8 @@ export function frappeUrl(path: string): string {
   return path.startsWith("/") ? `${frappeBaseUrl()}${path}` : path;
 }
 
-function authHeaders(): Record<string, string> {
+/** Headers that sign a request to the CRM. Server only. */
+export function frappeAuthHeaders(): Record<string, string> {
   const key = process.env.FRAPPE_CRM_API_KEY;
   const secret = process.env.FRAPPE_CRM_API_SECRET;
   if (!key || !secret) {
@@ -75,7 +76,7 @@ async function getOnce<T>(url: string, timeoutMs: number): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { headers: authHeaders(), signal: controller.signal });
+    const response = await fetch(url, { headers: frappeAuthHeaders(), signal: controller.signal });
     if (!response.ok) {
       throw new FrappeHttpError(`Request to ${url} failed with status ${response.status}`, response.status);
     }

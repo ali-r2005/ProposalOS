@@ -20,7 +20,7 @@ export interface IntegrationStatus {
   missingEnv?: string[];
 }
 
-export interface Integration extends ProposalViewHooks {
+export interface Integration extends ProposalViewHooks, TemplateHooks {
   id: string;
   name: string;
   description: string;
@@ -45,4 +45,15 @@ export interface ProposalViewEvent {
 export interface ProposalViewHooks {
   /** Optional: report the view to the remote app. Must not throw. */
   onProposalView?(event: ProposalViewEvent): Promise<void>;
+}
+
+/** A template was saved from the app (new, or a new version). */
+export interface TemplateSavedEvent {
+  templateId: string;
+  name: string;
+}
+
+export interface TemplateHooks {
+  /** Optional: make the template known to the remote app. Throws when it failed. */
+  onTemplateSaved?(event: TemplateSavedEvent): Promise<void>;
 }

@@ -1,4 +1,4 @@
-import type { Integration, IntegrationStatus, ProposalViewEvent } from "./types";
+import type { Integration, IntegrationStatus, ProposalViewEvent, TemplateSavedEvent } from "./types";
 import { frappeIntegration } from "./frappe";
 
 /** Every integration the app knows. Add a new one here. */
@@ -12,4 +12,11 @@ export function checkIntegrations(): Promise<IntegrationStatus[]> {
 /** Tells every integration that a share link was viewed. Never throws. */
 export async function notifyProposalView(event: ProposalViewEvent): Promise<void> {
   await Promise.allSettled(integrations.map((integration) => integration.onProposalView?.(event)));
+}
+
+/** Tells every integration that a template was saved. Never throws: returns
+ *  the names of the integrations that could not be told. */
+export async function notifyTemplateSaved(event: TemplateSavedEvent): Promise<string[]> {
+  const results = await Promise.allSettled(integrations.map((integration) => integration.onTemplateSaved?.(event)));
+  return integrations.filter((_, i) => results[i].status === "rejected").map((integration) => integration.name);
 }

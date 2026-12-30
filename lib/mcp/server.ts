@@ -21,6 +21,7 @@ import {
 } from "@/lib/engine/simple/authoring";
 import { TEMPLATE_GUIDE } from "@/lib/engine/simple/guide";
 import { shareLinkUrl } from "@/lib/share/link";
+import { notifyTemplateSaved } from "@/lib/integrations/registry";
 import { createVersion } from "@/lib/proposal-versions";
 import {
   getProposal,
@@ -612,10 +613,15 @@ function registerTemplateTools(server: McpServer, origin: string, user: AuthUser
       guarded(async () => {
         const result = await saveTemplate(templateId, definition, basedOnVersion, { id: user.id, name: user.displayName });
         if (!result.saved) return fail(`Not saved. Fix this and save again:\n${result.problems.map((p) => `- ${p}`).join("\n")}`);
+        const name = result.template.manifest.name;
+        const notTold = await notifyTemplateSaved({ templateId, name });
         return ok({
           templateId,
-          name: result.template.manifest.name,
+          name,
           version: result.version,
+          ...(notTold.length
+            ? { warning: `The template is saved, but could not be added to the list of templates in: ${notTold.join(", ")}. Tell the person; saving it again tries again.` }
+            : {}),
           testLink: `${origin}/test?template=${encodeURIComponent(templateId)}`,
           next: "Call preview_template and look at every slide before giving the person the test link.",
         });
