@@ -9,7 +9,7 @@ import { PREFILL_PLUGIN } from "./prefill";
 export const DEFINITION_FILE = "template.yaml";
 
 /** Brands and data sources used by several templates, next to them on disk. */
-const SHARED_DIR = "shared";
+export const SHARED_DIR = "shared";
 
 function stepTitle(slide: SlideDefinition): string {
   return slide.form?.title ?? slide.id.charAt(0).toUpperCase() + slide.id.slice(1).replace(/-/g, " ");
@@ -129,22 +129,30 @@ async function readYaml(file: string): Promise<unknown> {
   }
 }
 
+export async function loadBrand(sharedDir: string, name: string): Promise<BrandDefinition> {
+  let raw: unknown;
+  try {
+    raw = await readYaml(path.join(sharedDir, "brands", name, "brand.yaml"));
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    throw missing ? new Error(`Unknown brand "${name}"`) : error;
+  }
+  return parseBrand(raw);
+}
+
 /** Load `template.yaml` and its brand. Throws an Error listing what's wrong. */
 export async function loadSimpleTemplate(id: string, root: string): Promise<LoadedTemplate> {
-  const raw = await readYaml(path.join(root, DEFINITION_FILE));
+  return buildSimpleTemplate(id, root, await readYaml(path.join(root, DEFINITION_FILE)));
+}
+
+/** The same from a definition that isn't on disk yet (`root` is where it would be). */
+export async function buildSimpleTemplate(id: string, root: string, raw: unknown): Promise<LoadedTemplate> {
   const brandName = (raw as { brand?: unknown } | null)?.brand;
   if (typeof brandName !== "string" || !/^[a-z0-9-]+$/.test(brandName)) {
     throw new Error("template.yaml needs a `brand` (the name of a folder in shared/brands)");
   }
 
   const sharedDir = path.join(path.dirname(root), SHARED_DIR);
-  let rawBrand: unknown;
-  try {
-    rawBrand = await readYaml(path.join(sharedDir, "brands", brandName, "brand.yaml"));
-  } catch (error) {
-    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-    throw missing ? new Error(`Unknown brand "${brandName}"`) : error;
-  }
-  const brand = parseBrand(rawBrand);
+  const brand = await loadBrand(sharedDir, brandName);
   return toLoadedTemplate(id, root, sharedDir, parseTemplate(raw, brand), brand);
 }

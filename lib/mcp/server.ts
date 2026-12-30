@@ -11,6 +11,16 @@ import { loadForms } from "@/lib/forms/form-generator";
 import { validateFormInput } from "@/lib/forms/form-validator";
 import { loadPlugin, runPlugins } from "@/lib/plugins/plugin-loader";
 import { runProvider } from "@/lib/providers/provider-loader";
+import { slidePictures } from "@/lib/engine/renderer/slide-pictures";
+import { sampleValues } from "@/lib/engine/simple/check";
+import {
+  canSaveTemplates,
+  readDefinition,
+  saveTemplate,
+  sourceFields,
+  templateBuildingBlocks,
+} from "@/lib/engine/simple/authoring";
+import { TEMPLATE_GUIDE } from "@/lib/engine/simple/guide";
 import { shareLinkUrl } from "@/lib/share/link";
 import { createVersion } from "@/lib/proposal-versions";
 import {
@@ -41,10 +51,13 @@ When get_template_form returns a "guide", it is the template team's instructions
 To change a proposal: get_proposal → update_proposal. Changing values re-renders the slides from the template, which discards edits made by hand in the visual editor, so tell the user before doing it.
 Values are keyed by the form field "key". Image fields take image URLs.
 Always give the user the links returned by create_proposal / update_proposal.`;
+const TEMPLATE_INSTRUCTIONS = "\nTo make a new template or change one, call get_template_guide first and follow it.";
 
 const EMBEDDED_PREFIX = "[embedded file";
 const MAX_INLINE_STRING = 300;
 const SHARE_TTL_MAX_DAYS = 90;
+/** Slides pictured in one preview_template call. */
+const PREVIEW_SLIDES_MAX = 6;
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -168,7 +181,7 @@ const valuesSchema = z
 export function createMcpServer(origin: string, user: AuthUser): McpServer {
   const server = new McpServer(
     { name: "proposalos", version: "1.0.0" },
-    { instructions: SERVER_INSTRUCTIONS }
+    { instructions: canSaveTemplates() ? SERVER_INSTRUCTIONS + TEMPLATE_INSTRUCTIONS : SERVER_INSTRUCTIONS }
   );
 
   server.registerTool(
@@ -500,5 +513,114 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
       })
   );
 
+  if (canSaveTemplates()) registerTemplateTools(server, origin);
   return server;
+}
+
+/** Making templates: the guide, saving, reading back, and pictures of the slides. */
+function registerTemplateTools(server: McpServer, origin: string): void {
+  server.registerTool(
+    "get_template_guide",
+    {
+      title: "How to make a template",
+      description:
+        "The rules for making or changing a template: the steps to follow with the person, the format, the brands with their colours, pictures and ready-made slides, and the names of the source values a slide can show. Call this before save_template.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    () =>
+      guarded(async () => {
+        const { brands, sources } = await templateBuildingBlocks();
+        const existing = (await listTemplates()).filter((m) => m.source);
+        // Sources live in the shared folder, reached through any template using one.
+        const listed = await Promise.all(
+          sources.map(async (source) => {
+            const user = existing.find((m) => m.source === source);
+            const fields = user ? await sourceFields(await loadTemplate(user.id), source).catch(() => null) : null;
+            const names = fields?.map((field) => `${field.name}: ${field.label}`).join("\n");
+            return `## Source "${source}"\n${names ?? "Its names can't be listed right now."}`;
+          })
+        );
+        const content = [
+          TEMPLATE_GUIDE,
+          `## Brands\n${JSON.stringify(brands, null, 2)}`,
+          ...listed,
+          `## Templates you can read as an example (get_template_source)\n${existing.map((m) => `${m.id}: ${m.name}`).join("\n")}`,
+        ];
+        return { content: [{ type: "text", text: content.join("\n\n") }] };
+      })
+  );
+
+  server.registerTool(
+    "get_template_source",
+    {
+      title: "Read a template",
+      description: "The full YAML of a template made with save_template, to change it or use it as an example.",
+      inputSchema: { templateId: z.string() },
+      annotations: { readOnlyHint: true },
+    },
+    ({ templateId }) =>
+      guarded(async () => ({ content: [{ type: "text", text: await readDefinition(await loadTemplate(templateId)) }] }))
+  );
+
+  server.registerTool(
+    "save_template",
+    {
+      title: "Save a template",
+      description:
+        "Check a template and save it, so the team can use it. Nothing is saved when there is a problem: every problem is listed, fix them and call again. After saving, look at it with preview_template.",
+      inputSchema: {
+        templateId: z.string().describe("Short id: lowercase letters, digits and dashes, e.g. seminaire-simple"),
+        definition: z.string().describe("The whole template as one YAML document, as described by get_template_guide"),
+        replace: z.boolean().optional().describe("true to change an existing template. Only when the person asked to change that one."),
+      },
+      annotations: { destructiveHint: true },
+    },
+    ({ templateId, definition, replace }) =>
+      guarded(async () => {
+        const result = await saveTemplate(templateId, definition, replace === true);
+        if (!result.saved) return fail(`Not saved. Fix this and save again:\n${result.problems.map((p) => `- ${p}`).join("\n")}`);
+        return ok({
+          templateId,
+          name: result.template.manifest.name,
+          replaced: result.replaced,
+          testLink: `${origin}/test?template=${encodeURIComponent(templateId)}`,
+          next: "Call preview_template and look at every slide before giving the person the test link.",
+        });
+      })
+  );
+
+  server.registerTool(
+    "preview_template",
+    {
+      title: "Look at a template's slides",
+      description: `Pictures of a template's slides (${PREVIEW_SLIDES_MAX} per call), filled from a real record or from the template's sample values. Nothing is saved.`,
+      inputSchema: {
+        templateId: z.string(),
+        params: z.record(z.string()).optional().describe('The record to fill it from, e.g. { "deal": "CRM-DEAL-0042" }. Omit for the sample values.'),
+        values: valuesSchema.optional().describe("Values to add, e.g. the texts you wrote."),
+        lang: z.string().optional(),
+        firstSlide: z.number().int().min(1).optional().describe("Slide to start from (default 1)"),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    ({ templateId, params, values, lang, firstSlide }) =>
+      guarded(async () => {
+        const template = await loadTemplate(templateId);
+        if (!template.inline) return fail(`"${templateId}" was made by a developer and can't be previewed here`);
+        const language = resolveLanguage(template.manifest, lang);
+        const base = params ? await runPlugins(template, "onMount", { ...params, lang: language }) : sampleValues(template);
+        const { html, slides } = await renderFromContext(template, { ...base, ...(values ?? {}) }, language);
+        const first = (firstSlide ?? 1) - 1;
+        const indexes = Array.from({ length: PREVIEW_SLIDES_MAX }, (_, i) => first + i).filter((i) => i < slides);
+        if (!indexes.length) return fail(slides ? `There are only ${slides} slides` : "No slide to show with these values");
+        const pictures = await slidePictures(html, origin, indexes);
+        return {
+          content: [
+            { type: "text", text: `Slides ${first + 1} to ${first + pictures.length} of ${slides}.` },
+            ...pictures.map(({ jpeg }) => ({ type: "image" as const, data: jpeg, mimeType: "image/jpeg" })),
+          ],
+        };
+      })
+  );
 }

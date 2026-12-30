@@ -59,6 +59,11 @@ async function discoverPaths(root: string): Promise<TemplatePaths> {
 /** Read + parse a template from disk. Cached per-process. */
 const cache = new Map<string, LoadedTemplate>();
 
+/** Drop a template from the cache after its files changed. */
+export function forgetTemplate(templateId: string): void {
+  cache.delete(templateId);
+}
+
 export async function loadTemplate(templateId: string): Promise<LoadedTemplate> {
   if (!templateId || templateId.includes("..") || templateId.includes("/")) {
     throw new EngineError(`Invalid template id: "${templateId}"`, 400);

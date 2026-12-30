@@ -11,6 +11,8 @@ export interface Provider {
    *  person can pick from. `param` is the context key `execute` reads the
    *  chosen id from. */
   records?: ProviderRecords;
+  /** Optional, for a shared source: every name a template's `from` can use. */
+  fields?(): Promise<Array<{ name: string; label: string }>>;
 }
 
 export interface ProviderRecords {

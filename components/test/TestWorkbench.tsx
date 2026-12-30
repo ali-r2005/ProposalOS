@@ -60,9 +60,12 @@ export default function TestWorkbench() {
       .then(({ data }) => {
         const usable = data.filter((candidate) => candidate.source);
         setTemplates(usable);
-        if (usable[0]) {
-          setTemplateId(usable[0].id);
-          setLanguage(usable[0].lang);
+        // A link can open the page on one template: /test?template=<id>.
+        const asked = new URLSearchParams(window.location.search).get("template");
+        const first = usable.find((candidate) => candidate.id === asked) ?? usable[0];
+        if (first) {
+          setTemplateId(first.id);
+          setLanguage(first.lang);
         }
       })
       .catch((err) => setError(toErrorMessage(err, t("test.loadFailed"))));

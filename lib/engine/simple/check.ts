@@ -4,7 +4,7 @@ import type { BusinessContext, FormField, LoadedTemplate } from "@/lib/engine/ty
 /** Markup a slide may not contain. Slides are public pages: no scripts. */
 const FORBIDDEN: Array<[RegExp, string]> = [
   [/<\s*(script|style|link|iframe|object|embed|form|meta|base)\b/i, "contains a tag that isn't allowed (script, style, link, iframe, object, embed, form, meta, base)"],
-  [/\son[a-z]+\s*=/i, "contains an event handler (onclick, onload, …)"],
+  [/[\s/"']on[a-z]+\s*=/i, "contains an event handler (onclick, onload, …)"],
   [/javascript:/i, "contains a javascript: link"],
   [/\{\{\{|\{\{&/, "uses {{{ }}}, which would insert a typed value as raw HTML"],
   [/(?<![&\w/])#[0-9a-f]{3,8}\b/i, "contains a hardcoded colour: use a brand colour, var(--…)"],
