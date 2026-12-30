@@ -13,6 +13,28 @@ type OptionsMeta = { total: number; loading: boolean; error?: string };
 
 const PAGE_SIZE = 20;
 
+/** An emptied number field is blank, not zero. */
+const numberOrBlank = (text: string): number | "" => (text === "" ? "" : Number(text));
+
+/** The input for one form field outside the wizard (no provider options or
+ *  file upload), such as on the Edit page. */
+export function FormFieldInput({
+  field,
+  value,
+  onChange,
+}: {
+  field: FormField;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  if (field.type === "select" || field.type === "multi-select") {
+    return (
+      <FieldInput field={field} value={value as ScalarFormValue | undefined} onChange={onChange} options={field.options ?? []} />
+    );
+  }
+  return <RecordFieldInput field={field} value={value} onChange={onChange} />;
+}
+
 function FieldInput({
   field,
   value,
@@ -143,7 +165,7 @@ function FieldInput({
       className={base}
       placeholder={field.placeholder}
       value={(value as string) ?? ""}
-      onChange={(e) => onChange(field.type === "number" ? Number(e.target.value) : e.target.value)}
+      onChange={(e) => onChange(field.type === "number" ? numberOrBlank(e.target.value) : e.target.value)}
     />
   );
 }
@@ -180,7 +202,7 @@ function RecordFieldInput({
     return (
       <textarea
         className={base}
-        rows={3}
+        rows={Math.min(12, Math.max(3, Math.ceil(String(value ?? "").length / 45)))}
         placeholder={field.placeholder}
         value={(value as string) ?? ""}
         onChange={(e) => onChange(e.target.value)}
@@ -208,7 +230,7 @@ function RecordFieldInput({
       className={base}
       placeholder={field.placeholder}
       value={(value as string | number) ?? ""}
-      onChange={(e) => onChange(field.type === "number" ? Number(e.target.value) : e.target.value)}
+      onChange={(e) => onChange(field.type === "number" ? numberOrBlank(e.target.value) : e.target.value)}
     />
   );
 }

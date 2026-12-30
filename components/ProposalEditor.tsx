@@ -5,8 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { VISUAL_EDITOR_ENABLED } from "@/lib/features";
 import { http, toErrorMessage } from "@/lib/utils/http";
 import { ContextEditor } from "@/components/ContextValueEditor";
+import ProposalFields from "@/components/ProposalFields";
+import ClaudeHandover from "@/components/test/ClaudeHandover";
 import { useEditableProposalName } from "@/components/useProposalName";
 import ProposalNameField from "@/components/ProposalNameField";
+import type { FormGroup } from "@/lib/engine/types";
+import type { FormValues } from "@/lib/forms/claude-request";
+import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { useUserSettings } from "@/components/useUserSettings";
 import { enableSlideTextEditing, isEditingSlideText } from "@/components/slideTextEditing";
 
@@ -15,6 +20,12 @@ const PANEL_MIN = 280;
 /** Space always left for the preview. */
 const PREVIEW_MIN = 320;
 const PANEL_WIDTH_KEY = "proposalEditor.panelWidth";
+/** The form of a single-file template, shown as it is. */
+interface ProposalFormInfo {
+  groups: FormGroup[];
+  templateName: string;
+  lang: string;
+}
 type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
 function clampPanel(width: number): number {
@@ -37,6 +48,9 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   /** Saving recomputes the template's values (manifest `recomputeOnEdit`). */
   const [recompute, setRecompute] = useState(false);
   const [formKeys, setFormKeys] = useState<string[]>([]);
+  const [form, setForm] = useState<ProposalFormInfo | null>(null);
+  /** What the record the proposal was made from holds now (e.g. a CRM deal). */
+  const [fromSource, setFromSource] = useState<FormValues | null>(null);
   // Autosave bookkeeping: the latest context, whether it changed since the
   // last save, and whether a save is running (saves never overlap).
   const latest = useRef<Record<string, unknown> | null>(null);
@@ -94,7 +108,14 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
 
   useEffect(() => {
     http
-      .get<{ context?: Record<string, unknown>; recompute?: boolean; formKeys?: string[]; error?: string }>(
+      .get<{
+        context?: Record<string, unknown>;
+        templateId?: string;
+        recompute?: boolean;
+        formKeys?: string[];
+        form?: ProposalFormInfo | null;
+        error?: string;
+      }>(
         `/api/proposals/${proposalId}/context`
       )
       .then(({ data }) => {
@@ -103,11 +124,31 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           latest.current = data.context;
           setRecompute(data.recompute === true);
           setFormKeys(data.formKeys ?? []);
+          setForm(data.form ?? null);
+          if (data.form && data.templateId) loadSource(data.templateId, data.form.lang, data.context, data.formKeys ?? []);
         } else setError(data.error ?? "Failed to load context");
       })
       .catch((err) => setError(toErrorMessage(err, "Failed to load context")))
       .finally(() => setLoading(false));
   }, [proposalId]);
+
+  /** Reads the record again, to tell its values from the others. The values kept
+   *  outside the form name the record: they are the prefill's own parameters. */
+  function loadSource(templateId: string, lang: string, saved: Record<string, unknown>, keys: string[]) {
+    const record = Object.fromEntries(
+      Object.entries(saved).filter(([key, value]) => typeof value === "string" && !keys.includes(key))
+    );
+    if (Object.keys(record).length === 0) {
+      setFromSource({});
+      return;
+    }
+    http
+      .get<FormValues>(`/api/templates/${encodeURIComponent(templateId)}/plugins/prefill`, { params: { ...record, lang } })
+      .then(({ data }) => setFromSource(data))
+      .catch(() => {
+        // Unknown: the values just show no origin.
+      });
+  }
 
   /** Saves the latest context; runs again afterwards if it changed meanwhile. */
   const save = useCallback(async () => {
@@ -149,9 +190,18 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   }, [proposalId]);
 
   function updateKey(key: string, value: unknown) {
+    updateValues({ [key]: value }, true);
+  }
+
+  /** `byPerson` is false for texts pasted from Claude. */
+  function updateValues(changes: Record<string, unknown>, byPerson: boolean) {
     setContext((prev) => {
       if (!prev) return prev;
-      const next = { ...prev, [key]: value };
+      const next: Record<string, unknown> = { ...prev, ...changes };
+      if (form) {
+        const others = editedKeys(prev).filter((key) => !(key in changes));
+        next[EDITED_KEY] = byPerson ? [...others, ...Object.keys(changes)] : others;
+      }
       latest.current = next;
       return next;
     });
@@ -302,7 +352,20 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           style={{ width: panelWidth }}
         >
           {loading && <p className="text-sm text-[var(--app-muted)]">Loading context…</p>}
-          {editable && <ContextEditor context={editable} onChange={updateKey} />}
+          {context && form ? (
+            <div className="space-y-8">
+              <ProposalFields groups={form.groups} values={context} fromSource={fromSource} onChange={updateKey} />
+              <ClaudeHandover
+                templateName={form.templateName}
+                language={form.lang}
+                groups={form.groups}
+                values={context}
+                onAnswer={(answer) => updateValues(answer, false)}
+              />
+            </div>
+          ) : (
+            editable && <ContextEditor context={editable} onChange={updateKey} />
+          )}
         </div>
         {/* Drag to resize the form; double-click resets; arrow keys when focused. */}
         <div

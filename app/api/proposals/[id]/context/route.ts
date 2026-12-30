@@ -4,7 +4,7 @@ import { requireAuth } from "@/lib/auth/context";
 import { loadTemplate } from "@/lib/engine/core/template-loader";
 import { renderFromContext } from "@/lib/engine/core/pipeline";
 import { buildContext } from "@/lib/engine/core/context-builder";
-import { withoutLanguage } from "@/lib/engine/i18n/language";
+import { resolveLanguage, withoutLanguage } from "@/lib/engine/i18n/language";
 import { loadForms } from "@/lib/forms/form-generator";
 import { toErrorResponse } from "@/lib/utils/error-handler";
 
@@ -30,6 +30,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       templateId: proposal.templateId,
       recompute: template.manifest.recomputeOnEdit === true,
       formKeys: forms.flatMap((group) => group.fields.map((field) => field.key)),
+      // A single-file template has no computed values: its form is the whole
+      // proposal, so the editor can show the form's own names and steps.
+      form: template.inline
+        ? { groups: forms, templateName: template.manifest.name, lang: resolveLanguage(template.manifest, proposal.lang) }
+        : null,
     });
   } catch (error) {
     const { message, status } = toErrorResponse(error);
