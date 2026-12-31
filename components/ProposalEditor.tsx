@@ -17,6 +17,8 @@ import { PictureDialog, PicturePickerProvider, type PicturePlace } from "@/compo
 import { SIZES_KEY } from "@/lib/forms/text-size";
 import { pastedPicture } from "@/components/pastedPicture";
 import { IMAGES_KEY, slideStructure } from "@/lib/forms/slide-pictures";
+import LeaveDialog from "@/components/LeaveDialog";
+import { useLeaveGuard } from "@/components/useLeaveGuard";
 import SlideToolbar from "@/components/SlideToolbar";
 import { useHistory } from "@/components/useHistory";
 import { enableSlideMarkEditing, read, writeAt, type SlideEdit, type SlideMarkEditing, type SlidePicture, type SlideTypingState } from "@/components/slideMarkEditing";
@@ -36,6 +38,7 @@ interface ProposalFormInfo {
 }
 /** Typing an address by hand should not draw the slides at every letter. */
 const REDRAW_DELAY_MS = 250;
+const SAVE_CHECK_MS = 100;
 const PASTE_HINT_MS = 6000;
 
 type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
@@ -217,9 +220,10 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     };
   }, [context, proposalId, reloadPreview]);
 
-  /** Saves the latest context; runs again afterwards if it changed meanwhile. */
-  const save = useCallback(async () => {
-    if (!latest.current || inFlight.current) return;
+  /** Saves the latest context; runs again afterwards if it changed meanwhile.
+   *  False when nothing was saved. */
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!latest.current || inFlight.current) return false;
     inFlight.current = true;
     const saving = latest.current;
     dirty.current = false;
@@ -235,7 +239,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         dirty.current = true;
         setStatus("error");
         setError(data.error ?? "Save failed");
-        return;
+        return false;
       }
       lastSaved.current = saving;
       drawn.current = structureRef.current(saving);
@@ -245,12 +249,14 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       dirty.current = true;
       setStatus("error");
       setError(toErrorMessage(err, "Save failed"));
+      return false;
     } finally {
       inFlight.current = false;
     }
     // Changes typed during the save: autosave saves them too; otherwise they
     // wait for the Save button.
     if (dirty.current && autosaveRef.current) void save();
+    return true;
   }, [proposalId, reloadPreview]);
 
   function updateKey(key: string, value: unknown) {
@@ -403,17 +409,22 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     window.setTimeout(() => row.classList.remove("ring-2", "ring-[var(--app-accent)]"), 1600);
   }
 
-  // Warn before leaving while a change is not saved yet.
-  useEffect(() => {
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (dirty.current || inFlight.current) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      window.clearTimeout(timer.current);
-    };
-  }, []);
+  // Ask before leaving while a change is not saved yet.
+  const guard = useLeaveGuard(() => {
+    marks.current?.commit();
+    return dirty.current || inFlight.current;
+  });
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  /** Saves until nothing is left; false when it failed. */
+  async function saveEverything(): Promise<boolean> {
+    window.clearTimeout(timer.current);
+    while (dirty.current || inFlight.current) {
+      if (inFlight.current) await new Promise((done) => window.setTimeout(done, SAVE_CHECK_MS));
+      else if (!(await save())) return false;
+    }
+    return true;
+  }
 
   /** Makes the preview's slide text editable. Needs both the preview and the
    *  form loaded, which can finish in either order, so both call it. */
@@ -598,6 +609,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           />
         </div>
       </div>
+      {guard.isAsking && <LeaveDialog onSave={saveEverything} onLeave={guard.leave} onStay={guard.stay} />}
       {pasteHint && !picturePlace && (
         <p role="status" className="fixed bottom-6 right-6 z-40 rounded-lg border border-[var(--app-border)] bg-[var(--app-panel)] px-4 py-3 text-sm font-medium shadow-lg">
           {t(pasteHint)}
