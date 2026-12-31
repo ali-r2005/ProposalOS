@@ -15,6 +15,7 @@ import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { useUserSettings } from "@/components/useUserSettings";
 import { PictureDialog, PicturePickerProvider, type PicturePlace } from "@/components/PicturePicker";
 import { SIZES_KEY } from "@/lib/forms/text-size";
+import { pastedPicture } from "@/components/pastedPicture";
 import { IMAGES_KEY, slideStructure } from "@/lib/forms/slide-pictures";
 import SlideToolbar from "@/components/SlideToolbar";
 import { useHistory } from "@/components/useHistory";
@@ -35,6 +36,8 @@ interface ProposalFormInfo {
 }
 /** Typing an address by hand should not draw the slides at every letter. */
 const REDRAW_DELAY_MS = 250;
+const PASTE_HINT_MS = 6000;
+
 type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
 function clampPanel(width: number): number {
@@ -76,6 +79,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const marks = useRef<SlideMarkEditing | null>(null);
   const [typing, setTyping] = useState<SlideTypingState | null>(null);
   const [picturePlace, setPicturePlace] = useState<PicturePlace | null>(null);
+  /** Why nothing happened after pasting; goes away by itself. */
+  const [pasteHint, setPasteHint] = useState<"edit.paste.choose" | "picture.paste.none" | null>(null);
   /** The slides drawn from values not saved yet; null: as saved. */
   const [draft, setDraft] = useState<string | null>(null);
   /** The structure of the values the slides on screen were drawn from. */
@@ -262,12 +267,22 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     updateValues(changes, true);
   }
 
-  /** Opens the window for a picture clicked on a slide. */
-  function changePicture({ path, shown }: SlidePicture) {
+  function pasteOnSlide(data: DataTransfer | null, picture: SlidePicture | null) {
+    const file = pastedPicture(data);
+    if (picture && file) {
+      setPasteHint(null);
+      changePicture(picture, file);
+    } else if (picture || file) setPasteHint(file ? "edit.paste.choose" : "picture.paste.none");
+  }
+
+  /** Opens the window for a picture clicked on a slide; with `file`, to put it
+   *  there at once. */
+  function changePicture({ path, shown }: SlidePicture, file?: File) {
     const values = latest.current ?? {};
     const current = read(values, path);
     if (path[0] === IMAGES_KEY) {
       setPicturePlace({
+        file,
         src: shown,
         set: (url) => updateOnSlide([path, url]),
         restore: current === undefined ? undefined : () => updateOnSlide([path, undefined]),
@@ -280,6 +295,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     /** The next picture there starts at the size of the design. */
     const ownSize: SlideEdit = [[SIZES_KEY, path.map(encodeURIComponent).join("/")], undefined];
     setPicturePlace({
+      file,
       src: shown,
       set: (url) => updateOnSlide([path, url]),
       restore: typeof own === "string" && own && own !== current ? () => updateOnSlide([path, own]) : undefined,
@@ -327,6 +343,24 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
 
   // The slides show what is typed in the form.
   useEffect(() => marks.current?.refresh(), [context]);
+
+  useEffect(() => {
+    if (!pasteHint) return;
+    const hide = window.setTimeout(() => setPasteHint(null), PASTE_HINT_MS);
+    return () => window.clearTimeout(hide);
+  }, [pasteHint]);
+
+  // The slides hear it themselves unless the page around them has the focus. The
+  // picture window has its own.
+  useEffect(() => {
+    if (picturePlace) return;
+    function paste(event: ClipboardEvent) {
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      marks.current?.paste(event.clipboardData);
+    }
+    document.addEventListener("paste", paste);
+    return () => document.removeEventListener("paste", paste);
+  }, [picturePlace]);
 
   // Undo from the keyboard, in the form or anywhere on the page. Boxes that are
   // not one of the proposal's values keep the browser's own undo.
@@ -400,7 +434,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           source: (path) => read(sourceRef.current, path),
           onEdit: updateOnSlide,
           onReveal: revealField,
-          onPicture: changePicture,
+          onPicture: (picture) => changePicture(picture),
+          onPaste: pasteOnSlide,
           onUndo: () => travelRef.current("undo"),
           onRedo: () => travelRef.current("redo"),
           onTyping: setTyping,
@@ -562,6 +597,11 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           />
         </div>
       </div>
+      {pasteHint && !picturePlace && (
+        <p role="status" className="fixed bottom-6 right-6 z-40 rounded-lg border border-[var(--app-border)] bg-[var(--app-panel)] px-4 py-3 text-sm font-medium shadow-lg">
+          {t(pasteHint)}
+        </p>
+      )}
       {picturePlace && <PictureDialog place={picturePlace} onClose={() => setPicturePlace(null)} />}
     </div>
   );

@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import PictureLibrary from "@/components/PictureLibrary";
+import { pastedPicture } from "@/components/pastedPicture";
 import { shrinkPicture } from "@/components/shrinkPicture";
 import { useLocale } from "@/components/LocaleProvider";
 import { http, toErrorMessage } from "@/lib/utils/http";
@@ -15,6 +16,8 @@ export interface PicturePlace {
   remove?: () => void;
   /** Back to the picture of the template or of the record. */
   restore?: () => void;
+  /** A picture already given for this place: it is sent at once. */
+  file?: File;
 }
 
 const PickerContext = createContext<((place: PicturePlace) => void) | null>(null);
@@ -31,6 +34,8 @@ export function PictureDialog({ place, onClose }: { place: PicturePlace; onClose
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const isGivenSent = useRef(false);
 
   useEffect(() => box.current?.focus(), []);
 
@@ -61,6 +66,24 @@ export function PictureDialog({ place, onClose }: { place: PicturePlace; onClose
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!place.file || isGivenSent.current) return;
+    isGivenSent.current = true;
+    void upload(place.file);
+  });
+
+  useEffect(() => {
+    function paste(event: ClipboardEvent) {
+      const file = pastedPicture(event.clipboardData);
+      if (file) {
+        event.preventDefault();
+        void upload(file);
+      } else if (!(event.target instanceof HTMLInputElement) && !busy) setError(t("picture.paste.none"));
+    }
+    document.addEventListener("paste", paste);
+    return () => document.removeEventListener("paste", paste);
+  });
 
   const secondary = "rounded-lg border border-[var(--app-border)] px-3 py-2 text-sm font-medium hover:border-[var(--app-accent)] disabled:opacity-40";
   return (

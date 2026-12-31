@@ -36,6 +36,8 @@ export interface SlideMarkEditing {
   resize: (direction: 1 | -1) => void;
   /** Open the window for the chosen picture. */
   changePicture: () => void;
+  /** Paste on the chosen picture. */
+  paste: (data: DataTransfer | null) => void;
   /** Back to the wording of the template, or of the record, and to the size of
    *  the design. */
   restore: () => void;
@@ -67,6 +69,8 @@ export interface SlideMarkHandlers {
   onEdit: (...edits: SlideEdit[]) => void;
   onReveal: (key: string) => void;
   onPicture: (picture: SlidePicture) => void;
+  /** Something was pasted, on the chosen picture if there is one. */
+  onPaste: (data: DataTransfer | null, picture: SlidePicture | null) => void;
   onUndo: () => void;
   onRedo: () => void;
   /** Null when no text is being typed on and no picture is chosen. */
@@ -220,7 +224,9 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
   }
 
   const pathOf = (image: HTMLImageElement): string[] => (image.dataset.editImg ?? "").split("/").map(decodeURIComponent);
-  const open = (image: HTMLImageElement): void => handlers.onPicture({ path: pathOf(image), shown: image.currentSrc || image.src });
+  const pictureOf = (image: HTMLImageElement): SlidePicture => ({ path: pathOf(image), shown: image.currentSrc || image.src });
+  const open = (image: HTMLImageElement): void => handlers.onPicture(pictureOf(image));
+  const paste = (data: DataTransfer | null): void => handlers.onPaste(data, picture && pictureOf(picture));
 
   /** What "Original" puts back; none when it is there already. */
   function restoring({ mark, path }: { mark: string; path: string[] }): SlideEdit[] {
@@ -479,6 +485,8 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     on("paste", (event) => {
       event.preventDefault();
       const text = event.clipboardData?.getData("text/plain") ?? "";
+      if (!text) return;
+      event.stopPropagation();
       doc.execCommand("insertText", false, rich || lines ? text : text.replace(/\s*[\r\n]+\s*/g, " "));
     });
     on("drop", (event) => event.preventDefault());
@@ -504,6 +512,8 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     },
     { capture: true, signal }
   );
+  // A text being typed on keeps the texts, and leaves pictures to this.
+  doc.addEventListener("paste", (event) => paste(event.clipboardData), { signal });
   doc.addEventListener("dblclick", () => picture && open(picture), { signal });
   // Outside of a text, which has its own.
   doc.addEventListener(
@@ -537,6 +547,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     resize,
     restore,
     changePicture: () => picture && open(picture),
+    paste,
     refresh,
     stop() {
       typedOn()?.commit();
