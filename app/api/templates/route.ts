@@ -19,6 +19,7 @@ export async function GET(request: Request) {
       lang: m.lang,
       languages: templateLanguages(m),
       source: m.source,
+      hidden: m.hidden,
     }));
     return NextResponse.json(summaries);
   } catch (error) {

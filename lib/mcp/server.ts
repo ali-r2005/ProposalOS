@@ -211,7 +211,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
     },
     () =>
       guarded(async () => {
-        const manifests = await listTemplates();
+        const manifests = (await listTemplates()).filter((m) => !m.hidden);
         return ok(
           manifests.map((m) => ({
             id: m.id,

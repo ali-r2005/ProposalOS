@@ -65,4 +65,6 @@ export interface TemplateSummary {
   languages: string[];
   /** Shared source the template is filled from (single-file templates). */
   source?: string;
+  /** Not offered for new proposals; still named where its proposals are listed. */
+  hidden?: boolean;
 }

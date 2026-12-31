@@ -1,3 +1,4 @@
+import { FOLDER_TEMPLATES_HIDDEN } from "@/lib/features";
 import { promises as fs } from "fs";
 import path from "path";
 import type { LoadedTemplate, TemplateManifest, TemplatePaths } from "@/lib/engine/types";
@@ -129,7 +130,8 @@ export async function loadTemplate(templateId: string): Promise<LoadedTemplate> 
 }
 
 /** List every template: a directory with a manifest.json or a template.yaml,
- *  then the ones saved in the database. */
+ *  then the ones saved in the database. Those marked `hidden` are for naming
+ *  existing proposals only. */
 export async function listTemplates(): Promise<TemplateManifest[]> {
   const root = templatesRoot();
   if (!(await exists(root))) return [];
@@ -151,7 +153,7 @@ export async function listTemplates(): Promise<TemplateManifest[]> {
     if (!(await exists(manifestPath))) continue;
     try {
       const manifest = JSON.parse(await fs.readFile(manifestPath, "utf-8")) as TemplateManifest;
-      manifests.push({ ...manifest, id: manifest.id ?? entry.name });
+      manifests.push({ ...manifest, id: manifest.id ?? entry.name, hidden: FOLDER_TEMPLATES_HIDDEN });
     } catch {
       // Skip templates with an unreadable manifest.
     }

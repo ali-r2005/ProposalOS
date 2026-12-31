@@ -165,6 +165,9 @@ templates/[id]/
 - The proposal's language is the `proposals.lang` column (null = template default). Reserved context keys, injected at build/render and never saved in `context`: `lang` (language code, for plugins/providers/prompts) and `t` (dictionary). Engine code in `lib/engine/i18n/language.ts`; it never reads dictionary keys.
 - Templates translate upstream data themselves via `context.lang`.
 
+## Hidden Templates
+Folder templates (`manifest.json`) are hidden from the home page and `list_templates` by `FOLDER_TEMPLATES_HIDDEN` (`lib/features.ts`). They still load by id: existing proposals, their history and statistics, and direct links keep working. Never delete them for being hidden.
+
 ## MCP Server (Claude connector)
 `/api/mcp` (`app/api/mcp/route.ts`) is a stateless Streamable HTTP MCP server; tools live in `lib/mcp/server.ts`.
 - Tools stay **agnostic**, like the rest of the engine: they take a `templateId` and values keyed by form field `key`, and Claude learns the keys from `get_template_form`. Never add a tool that knows about one template.

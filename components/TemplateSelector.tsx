@@ -21,7 +21,7 @@ export default function TemplateSelector() {
     http
       .get<TemplateSummary[] | { error?: string }>("/api/templates")
       .then(({ data }) => {
-        if (Array.isArray(data)) setTemplates(data);
+        if (Array.isArray(data)) setTemplates(data.filter((template) => !template.hidden));
         else setError(data.error ?? "Failed to load templates");
       })
       .catch((err) => setError(toErrorMessage(err, "Failed to load templates")))
