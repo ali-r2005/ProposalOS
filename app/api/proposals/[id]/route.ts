@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { deleteProposal, getProposal } from "@/lib/proposal-store";
-import { requireAuth } from "@/lib/auth/context";
+import { requireAuth, requireAuthForDocument } from "@/lib/auth/context";
 import { getVersion } from "@/lib/proposal-versions";
 import { verifyShareSignature } from "@/lib/share/link";
 import { toErrorResponse } from "@/lib/utils/error-handler";
@@ -27,12 +27,13 @@ export async function GET(
     const signature = url.searchParams.get("sig");
     const versionId = url.searchParams.get("v");
 
+    let respond = (response: NextResponse) => response;
     if (expiresParam && signature) {
       if (!verifyShareSignature(id, Number(expiresParam), signature, versionId)) {
         return NextResponse.json({ error: "Share link is invalid or expired" }, { status: 403 });
       }
     } else {
-      requireAuth(request);
+      ({ respond } = await requireAuthForDocument(request));
     }
 
     const proposal = versionId ? await getVersion(id, versionId) : await getProposal(id);
@@ -40,10 +41,12 @@ export async function GET(
       return NextResponse.json({ error: versionId ? "Version not found" : "Proposal not found" }, { status: 404 });
     }
 
-    return new NextResponse(proposal.html, {
-      status: 200,
-      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
-    });
+    return respond(
+      new NextResponse(proposal.html, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      })
+    );
   } catch (error) {
     const { message, status } = toErrorResponse(error);
     return NextResponse.json({ error: message }, { status });

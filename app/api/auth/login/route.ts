@@ -3,7 +3,8 @@ import { eq } from 'drizzle-orm';
 import { getDb } from '@/lib/db/client';
 import { users } from '@/lib/db/schema';
 import { verifyPassword } from '@/lib/auth/crypto';
-import { ACCESS_TOKEN_TTL, createSession } from '@/lib/auth/session';
+import { setAccessTokenCookie } from '@/lib/auth/context';
+import { createSession } from '@/lib/auth/session';
 import { toErrorResponse } from '@/lib/utils/error-handler';
 
 export async function POST(request: Request) {
@@ -55,13 +56,7 @@ export async function POST(request: Request) {
     // Mirrors the Authorization header the axios client sets in memory —
     // browser-native requests (iframe/anchor navigation) can't carry that
     // header, so this cookie is what lets those requests authenticate.
-    response.cookies.set('accessToken', accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: ACCESS_TOKEN_TTL,
-      path: '/',
-    });
+    setAccessTokenCookie(response, accessToken);
 
     return response;
   } catch (error) {

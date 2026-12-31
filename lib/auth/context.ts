@@ -1,5 +1,6 @@
+import type { NextResponse } from 'next/server';
 import { EngineError } from '@/lib/utils/error-handler';
-import { verifyAccessToken } from './session';
+import { ACCESS_TOKEN_TTL, refreshAccessToken, verifyAccessToken } from './session';
 import type { TokenPayload } from './token';
 
 function extractCookie(request: Request, name: string): string | null {
@@ -34,6 +35,41 @@ export function requireAuth(request: Request): TokenPayload {
   }
 
   return payload;
+}
+
+/** Keep the access token where requests made by the browser itself can carry it. */
+export function setAccessTokenCookie(response: NextResponse, accessToken: string): void {
+  response.cookies.set('accessToken', accessToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge: ACCESS_TOKEN_TTL,
+    path: '/',
+  });
+}
+
+/**
+ * `requireAuth` for what the browser opens by itself: an iframe, a link, a new
+ * tab. Those can't renew an expired access token and try again as the axios
+ * client does, and an iframe loads before the page has renewed it. So the
+ * login (refresh token) is checked here instead, and `respond` adds the renewed
+ * token to the response.
+ */
+export async function requireAuthForDocument(
+  request: Request
+): Promise<{ respond: (response: NextResponse) => NextResponse }> {
+  const token = extractTokenFromRequest(request);
+  if (token && verifyAccessToken(token)) return { respond: (response) => response };
+
+  const refreshToken = extractCookie(request, 'refreshToken');
+  const renewed = refreshToken ? await refreshAccessToken(refreshToken) : null;
+  if (!renewed) requireAuth(request);
+  return {
+    respond: (response) => {
+      if (renewed) setAccessTokenCookie(response, renewed);
+      return response;
+    },
+  };
 }
 
 export function requireAdminRole(request: Request): TokenPayload {

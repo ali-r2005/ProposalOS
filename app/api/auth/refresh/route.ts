@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { ACCESS_TOKEN_TTL, refreshAccessToken } from '@/lib/auth/session';
+import { setAccessTokenCookie } from '@/lib/auth/context';
+import { refreshAccessToken } from '@/lib/auth/session';
 import { toErrorResponse } from '@/lib/utils/error-handler';
 
 export async function POST(request: NextRequest) {
@@ -28,13 +29,7 @@ export async function POST(request: NextRequest) {
       accessToken: newAccessToken,
     });
 
-    response.cookies.set('accessToken', newAccessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: ACCESS_TOKEN_TTL,
-      path: '/',
-    });
+    setAccessTokenCookie(response, newAccessToken);
 
     return response;
   } catch (error) {

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { loadTemplate } from "@/lib/engine/core/template-loader";
 import { renderFromContext } from "@/lib/engine/core/pipeline";
 import { getProposal } from "@/lib/proposal-store";
-import { requireAuth } from "@/lib/auth/context";
+import { requireAuthForDocument } from "@/lib/auth/context";
 import { toErrorResponse } from "@/lib/utils/error-handler";
 
 /**
@@ -13,7 +13,7 @@ import { toErrorResponse } from "@/lib/utils/error-handler";
  */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    requireAuth(request);
+    const { respond } = await requireAuthForDocument(request);
     const { id } = await params;
     const proposal = await getProposal(id);
     if (!proposal) return NextResponse.json({ error: "Proposal not found" }, { status: 404 });
@@ -21,9 +21,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const html = template.inline
       ? (await renderFromContext(template, proposal.context, proposal.lang, { editable: true })).html
       : proposal.html;
-    return new NextResponse(html, {
-      headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
-    });
+    return respond(
+      new NextResponse(html, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+      })
+    );
   } catch (error) {
     const { message, status } = toErrorResponse(error);
     return NextResponse.json({ error: message }, { status });
