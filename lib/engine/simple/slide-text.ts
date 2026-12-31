@@ -1,4 +1,5 @@
 import Handlebars from "handlebars";
+import { boldHtml } from "@/lib/engine/renderer/handlebars-engine";
 import type { BusinessContext, FormField, LoadedTemplate } from "@/lib/engine/types";
 import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
 
@@ -13,12 +14,17 @@ import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
  * `data-edit` is a path in the proposal's values (`programme/0/morning`). Text
  * that belongs to the template (titles, labels) has no value: a changed one is
  * kept for this proposal only, under `_texts/<language>/<slide>/<text>`.
+ *
+ * Any text can hold `**bold**` words, whether or not its template planned for it.
  */
 export const TEXTS_KEY = "_texts";
 
 /** Text written straight in the HTML is known by its original wording. */
 const LITERAL = "~";
 const MIN_LITERAL = 2;
+/** Values a person writes freely. In the others (a number, a choice) bold marks
+ *  would change what the value is. */
+const FREE_TEXT = new Set(["text", "textarea"]);
 
 /** Where a name leads: a path in the values, one piece of a split text, the
  *  slide itself, or nowhere a person could edit. */
@@ -40,6 +46,7 @@ interface SlideInfo {
 }
 
 const encode = (segment: string): string => encodeURIComponent(segment).replace(/'/g, "%27");
+const decode = (segment: string): string => decodeURIComponent(segment);
 const fragment = (source: string): hbs.AST.Statement[] => Handlebars.parse(source).body;
 const isPath = (node: hbs.AST.Node): node is hbs.AST.PathExpression => node.type === "PathExpression";
 
@@ -86,6 +93,18 @@ function rowOf(list: hbs.AST.Expression, scope: Scope, info: SlideInfo): Target 
   }
   const target = resolve(list, scope, info);
   return target && target !== "slide" && !("split" in target) ? { path: [...target.path, index] } : null;
+}
+
+/** Can the text saved at `path` hold bold words? */
+function holdsBold(path: string[], info: SlideInfo): boolean {
+  if (path[0] === TEXTS_KEY) return true;
+  let field: FormField | undefined;
+  for (const segment of path.map(decode)) {
+    if (/^(\d+|\u0000\d+\u0000)$/.test(segment)) continue;
+    field = field ? field.itemFields?.find((candidate) => candidate.key === segment) : info.fields.get(segment);
+    if (!field) return false;
+  }
+  return field !== undefined && FREE_TEXT.has(field.type);
 }
 
 /** Follows the HTML just enough to know what is text (the slide's markup was
@@ -135,9 +154,11 @@ class SlideTexts {
   private readonly info: SlideInfo;
   private readonly changed: Record<string, string>;
   private readonly editable: boolean;
+  private readonly dictionary: Record<string, unknown>;
 
-  constructor(info: SlideInfo, changed: Record<string, string>, editable: boolean) {
+  constructor(info: SlideInfo, dictionary: Record<string, unknown>, changed: Record<string, string>, editable: boolean) {
     this.info = info;
+    this.dictionary = dictionary;
     this.changed = changed;
     this.editable = editable;
   }
@@ -167,10 +188,12 @@ class SlideTexts {
             run.push(...literal);
           }
         }
-      } else if (node.type === "MustacheStatement" && place.isText) {
-        const open = this.editable ? this.mark(node as hbs.AST.MustacheStatement, scope) : null;
+      } else if (node.type === "MustacheStatement") {
+        const mustache = node as hbs.AST.MustacheStatement;
+        const open = this.editable && place.isText ? this.mark(mustache, scope) : null;
+        const shown = this.withBold(mustache, scope, place.isText);
         if (open) marked++;
-        run.push(...(open ? [...open, node, ...fragment("</span>")] : [node]));
+        run.push(...(open ? [...open, shown, ...fragment("</span>")] : [shown]));
       } else if (node.type === "BlockStatement") {
         flush();
         this.block(node as hbs.AST.BlockStatement, scope, place);
@@ -197,6 +220,16 @@ class SlideTexts {
     if (block.inverse) this.program(block.inverse, scope, place);
   }
 
+  /** The same value, showing its bold words in a text and leaving their marks
+   *  out of an attribute. */
+  private withBold(node: hbs.AST.MustacheStatement, scope: Scope, isText: boolean): hbs.AST.MustacheStatement {
+    if (node.params.length) return node;
+    const target = resolve(node.path as hbs.AST.PathExpression, scope, this.info);
+    if (!target || target === "slide" || !holdsBold(target.path, this.info)) return node;
+    const [call] = fragment(isText ? "{{boldText x}}" : "{{plainText x}}") as hbs.AST.MustacheStatement[];
+    return { ...call, params: [node.path as hbs.AST.PathExpression], strip: node.strip };
+  }
+
   /** The opening mark of a shown value, or null when it can't be edited. */
   private mark(node: hbs.AST.MustacheStatement, scope: Scope): hbs.AST.Statement[] | null {
     const helper = node.params.length ? (node.path as hbs.AST.PathExpression).original : null;
@@ -204,8 +237,18 @@ class SlideTexts {
     const target = resolve(helper ? node.params[0] : (node.path as hbs.AST.PathExpression), scope, this.info);
     if (!target || target === "slide") return null;
     const split = "split" in target ? ` data-edit-split="${target.split}" data-edit-part="${target.part}"` : "";
-    const rich = helper === "richText" ? " data-edit-rich=\"1\"" : "";
-    return fragment(writePath(`<span data-edit="${target.path.join("/")}"${split}${rich}>`, scope.loops));
+    const flags =
+      (helper === "richText" ? ' data-edit-rich="1"' : "") +
+      (helper === "longDate" ? ' data-edit-reshaped="1"' : "") +
+      (helper !== "longDate" && holdsBold(target.path, this.info) ? ' data-edit-bold="1"' : "");
+    const key = target.path[0] === TEXTS_KEY ? decode(target.path[3]) : null;
+    const original = key !== null && key in this.changed ? this.original(boldHtml(this.dictionary[key])) : "";
+    return fragment(writePath(`<span data-edit="${target.path.join("/")}"${split}${flags}${original}>`, scope.loops));
+  }
+
+  /** The template's own wording of a changed text, to undo the change. */
+  private original(html: string): string {
+    return ` data-edit-original="${Handlebars.escapeExpression(html).replace(/\{/g, "&#123;")}"`;
   }
 
   private literal(node: hbs.AST.Statement, value: string): hbs.AST.Statement[] {
@@ -213,13 +256,13 @@ class SlideTexts {
     if (!/[\p{L}\p{N}]/u.test(text) || text.length < MIN_LITERAL) return [this.content(node, value)];
     const id = LITERAL + text;
     const change = this.changed[id];
-    const shown = change === undefined ? text : Handlebars.escapeExpression(change);
+    const shown = change === undefined ? text : boldHtml(change);
     const start = value.slice(0, value.indexOf(text));
     const end = value.slice(start.length + text.length);
     if (!this.editable) return [this.content(node, start + shown + end)];
     const path = [TEXTS_KEY, this.info.lang, this.info.slide, id].map(encode).join("/");
     return [
-      this.content(node, `${start}<span data-edit="${path}">`),
+      this.content(node, `${start}<span data-edit="${path}" data-edit-bold="1"${change === undefined ? "" : this.original(text)}>`),
       this.content(node, shown),
       this.content(node, `</span>${end}`),
     ];
@@ -240,8 +283,8 @@ function changedTexts(data: BusinessContext, lang: string, slide: string): Recor
 
 /**
  * Render one slide with the texts changed in this proposal; `editable` adds the
- * marks of the Edit page. Returns null when the slide has neither, so that the
- * usual (cached) rendering is used.
+ * marks of the Edit page. Returns null when there is nothing to add (no bold
+ * word either), so that the usual (cached) rendering is used.
  */
 export function renderSlideTexts(
   template: LoadedTemplate,
@@ -252,7 +295,8 @@ export function renderSlideTexts(
 ): string | null {
   const lang = String(data[LANG_KEY] ?? "");
   const changed = changedTexts(data, lang, slide);
-  if (!editable && Object.keys(changed).length === 0) return null;
+  const { [I18N_KEY]: ownTexts, ...values } = data;
+  if (!editable && Object.keys(changed).length === 0 && !JSON.stringify(values).includes("**")) return null;
 
   const expansion = template.blueprint.sections.find((section) => section.component === slide)?.expansion;
   const info: SlideInfo = {
@@ -262,7 +306,8 @@ export function renderSlideTexts(
     fields: new Map((template.inline?.forms ?? []).flatMap((step) => step.fields).map((field) => [field.key, field])),
   };
   const program = Handlebars.parse(html);
-  new SlideTexts(info, changed, editable).program(program, { contexts: ["slide"], loops: 0 }, new Place());
-  const dictionary = data[I18N_KEY] as Record<string, unknown> | undefined;
-  return Handlebars.compile(program)({ ...data, [I18N_KEY]: { ...dictionary, ...changed } });
+  const dictionary = (ownTexts ?? {}) as Record<string, unknown>;
+  new SlideTexts(info, dictionary, changed, editable).program(program, { contexts: ["slide"], loops: 0 }, new Place());
+  // The blank lines around blocks were removed by parse(): not a second time.
+  return Handlebars.compile(program, { ignoreStandalone: true })({ ...data, [I18N_KEY]: { ...dictionary, ...changed } });
 }

@@ -1,6 +1,6 @@
 import type { BlueprintSection, BusinessContext, LoadedTemplate } from "@/lib/engine/types";
 import { expand } from "@/lib/engine/expansion";
-import { renderText } from "@/lib/engine/renderer/handlebars-engine";
+import { renderText, withoutBold } from "@/lib/engine/renderer/handlebars-engine";
 import { resolveLanguage, withLanguage } from "@/lib/engine/i18n/language";
 import { devWarn } from "@/lib/utils/error-handler";
 
@@ -33,7 +33,9 @@ export function defaultSpeakerNotes(
     if (!source) continue;
     try {
       expand(section, localized).forEach((data, index) => {
-        const text = renderText(source, data).trim();
+        const spoken = renderText(source, data).trim();
+        // Bold words of a slide text are just words in the notes.
+        const text = template.inline ? withoutBold(spoken) : spoken;
         if (text) notes[`${section.id}#${index + 1}`] = text;
       });
     } catch (error) {

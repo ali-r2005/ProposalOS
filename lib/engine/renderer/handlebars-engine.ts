@@ -77,13 +77,29 @@ Handlebars.registerHelper("isLongerThan", (max: unknown, ...args: unknown[]) => 
   return texts.reduce((total, text) => total + text.length, 0) > toNumber(max);
 });
 
+/** Bold as it is typed and saved: `**words**`. */
+const BOLD = /\*\*(\S(?:.*?\S)?)\*\*/g;
+
+/** Typed text as safe HTML, with `**bold**` in bold. */
+export function boldHtml(value: unknown): string {
+  return Handlebars.escapeExpression(value as string).replace(BOLD, "<strong>$1</strong>");
+}
+
+/** Typed text without its bold marks, for where bold can't be shown. */
+export function withoutBold(value: string): string {
+  return value.replace(BOLD, "$1");
+}
+
+// Not for templates to write: the engine puts these around the texts of a
+// single-file template (lib/engine/simple/slide-text.ts).
+Handlebars.registerHelper("boldText", (value: unknown) => new Handlebars.SafeString(boldHtml(value)));
+Handlebars.registerHelper("plainText", (value: unknown) => (typeof value === "string" ? withoutBold(value) : value));
+
 /** `{{richText text}}` → typed text with its line breaks, and `**bold**` in bold.
  *  Everything else is escaped, so the text can't add markup to the slide. */
 Handlebars.registerHelper("richText", (value: unknown) => {
   if (typeof value !== "string" && typeof value !== "number") return "";
-  const html = Handlebars.escapeExpression(String(value).trim())
-    .replace(/\*\*(\S(?:.*?\S)?)\*\*/g, "<strong>$1</strong>")
-    .replace(/\r?\n/g, "<br>");
+  const html = boldHtml(String(value).trim()).replace(/\r?\n/g, "<br>");
   return new Handlebars.SafeString(html);
 });
 

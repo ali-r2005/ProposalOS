@@ -13,7 +13,9 @@ import type { FormGroup } from "@/lib/engine/types";
 import type { FormValues } from "@/lib/forms/claude-request";
 import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { useUserSettings } from "@/components/useUserSettings";
-import { enableSlideMarkEditing, writeAt } from "@/components/slideMarkEditing";
+import SlideToolbar from "@/components/SlideToolbar";
+import { useHistory } from "@/components/useHistory";
+import { enableSlideMarkEditing, writeAt, type SlideMarkEditing, type SlideTypingState } from "@/components/slideMarkEditing";
 import { useLocale } from "@/components/LocaleProvider";
 import { enableSlideTextEditing, isEditingSlideText } from "@/components/slideTextEditing";
 
@@ -63,6 +65,12 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const previewScroll = useRef(0);
   const stopSlideEditing = useRef<(() => void) | undefined>(undefined);
+  /** Typing on the slides of a single-file template, with its toolbar. */
+  const marks = useRef<SlideMarkEditing | null>(null);
+  const [typing, setTyping] = useState<SlideTypingState | null>(null);
+  const history = useHistory<Record<string, unknown>>();
+  /** The values as last saved: going back to them leaves nothing to save. */
+  const lastSaved = useRef<Record<string, unknown> | null>(null);
   const [panelWidth, setPanelWidth] = useState(PANEL_DEFAULT);
   const [resizing, setResizing] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -125,6 +133,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         if (data.context) {
           setContext(data.context);
           latest.current = data.context;
+          lastSaved.current = data.context;
           setRecompute(data.recompute === true);
           setFormKeys(data.formKeys ?? []);
           setForm(data.form ?? null);
@@ -157,13 +166,14 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const save = useCallback(async () => {
     if (!latest.current || inFlight.current) return;
     inFlight.current = true;
+    const saving = latest.current;
     dirty.current = false;
     setStatus("saving");
     setError(null);
     try {
       const { data } = await http.put<{ success?: boolean; error?: string }>(
         `/api/proposals/${proposalId}/context`,
-        { context: latest.current },
+        { context: saving },
         { validateStatus: () => true }
       );
       if (!data.success) {
@@ -172,6 +182,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         setError(data.error ?? "Save failed");
         return;
       }
+      lastSaved.current = saving;
       // Reload the preview with the re-rendered html, keeping its scroll position.
       try {
         previewScroll.current = iframeRef.current?.contentWindow?.scrollY ?? 0;
@@ -193,7 +204,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   }, [proposalId]);
 
   function updateKey(key: string, value: unknown) {
-    updateValues({ [key]: value }, true);
+    updateValues({ [key]: value }, true, key);
   }
 
   /** A text typed on a slide of a single-file template: `path` leads to it in
@@ -202,23 +213,58 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     updateValues({ [key]: writeAt(latest.current?.[key], rest, value) }, formKeys.includes(key));
   }
 
-  /** `byPerson` is false for texts pasted from Claude. */
-  function updateValues(changes: Record<string, unknown>, byPerson: boolean) {
-    setContext((prev) => {
-      if (!prev) return prev;
-      const next: Record<string, unknown> = { ...prev, ...changes };
-      if (form) {
-        const others = editedKeys(prev).filter((key) => !(key in changes));
-        next[EDITED_KEY] = byPerson ? [...others, ...Object.keys(changes)] : others;
-      }
-      latest.current = next;
-      return next;
-    });
-    dirty.current = true;
-    setStatus("pending");
-    window.clearTimeout(timer.current);
-    if (autosave) scheduleAutosave();
+  /** `byPerson` is false for texts pasted from Claude. Changes made in a row
+   *  with the same `what` are undone together. */
+  function updateValues(changes: Record<string, unknown>, byPerson: boolean, what?: string) {
+    const current = latest.current;
+    if (!current) return;
+    const next: Record<string, unknown> = { ...current, ...changes };
+    if (form) {
+      const others = editedKeys(current).filter((key) => !(key in changes));
+      next[EDITED_KEY] = byPerson ? [...others, ...Object.keys(changes)] : others;
+    }
+    history.record(current, what);
+    replaceValues(next);
   }
+
+  function replaceValues(next: Record<string, unknown>) {
+    latest.current = next;
+    setContext(next);
+    window.clearTimeout(timer.current);
+    dirty.current = next !== lastSaved.current || inFlight.current;
+    setStatus(dirty.current ? "pending" : "saved");
+    if (autosave && dirty.current) scheduleAutosave();
+  }
+
+  /** Undo and redo cover the form and the slides alike. */
+  function travel(direction: "undo" | "redo") {
+    marks.current?.commit();
+    const target = latest.current && history.step(direction, latest.current);
+    if (!target) return;
+    replaceValues(target);
+    marks.current?.refresh(true);
+  }
+  const travelRef = useRef(travel);
+  travelRef.current = travel;
+
+  // The slides show what is typed in the form.
+  useEffect(() => marks.current?.refresh(), [context]);
+
+  // Undo from the keyboard, in the form or anywhere on the page. Boxes that are
+  // not one of the proposal's values keep the browser's own undo.
+  useEffect(() => {
+    if (!form) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.ctrlKey || event.metaKey ? event.key.toLowerCase() : "";
+      if (key !== "z" && key !== "y") return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest("input, textarea") && !target.closest("[data-context-key]")) return;
+      event.preventDefault();
+      travelRef.current(key === "y" || event.shiftKey ? "redo" : "undo");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [form]);
 
   /** Autosave after the chosen delay, but never while text is being typed on a
    *  slide: saving reloads the preview, which would interrupt the typing. */
@@ -262,18 +308,27 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   function attachSlideEditing() {
     stopSlideEditing.current?.();
     stopSlideEditing.current = undefined;
+    marks.current = null;
+    setTyping(null);
     try {
       const doc = iframeRef.current?.contentDocument;
       if (!doc || doc.readyState !== "complete" || !latest.current) return;
       const accent = getComputedStyle(document.documentElement).getPropertyValue("--app-accent").trim();
       if (form) {
-        stopSlideEditing.current = enableSlideMarkEditing(doc, {
+        const editing = enableSlideMarkEditing(doc, {
           accent: accent || "currentColor",
           hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal") },
           values: () => latest.current ?? {},
           onEdit: updateOnSlide,
           onReveal: revealField,
+          onUndo: () => travelRef.current("undo"),
+          onRedo: () => travelRef.current("redo"),
+          onTyping: setTyping,
         });
+        marks.current = editing;
+        stopSlideEditing.current = editing.stop;
+        // What changed while the slides were loading.
+        editing.refresh();
         return;
       }
       stopSlideEditing.current = enableSlideTextEditing(doc, latest.current, {
@@ -373,7 +428,6 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           {loading && <p className="text-sm text-[var(--app-muted)]">Loading context…</p>}
           {context && form ? (
             <div className="space-y-8">
-              <p className="rounded-lg border border-[var(--app-border)] px-3 py-2 text-sm">{t("edit.slides")}</p>
               <ProposalFields groups={form.groups} values={context} fromSource={fromSource} onChange={updateKey} />
               <ClaudeHandover
                 templateName={form.templateName}
@@ -400,15 +454,27 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           onKeyDown={resizeWithKeys}
           className={`w-1.5 shrink-0 cursor-col-resize border-r border-[var(--app-border)] transition-colors hover:bg-[var(--app-accent)] focus-visible:bg-[var(--app-accent)] focus-visible:outline-none ${resizing ? "bg-[var(--app-accent)]" : "bg-[var(--app-panel)]"}`}
         />
-        <iframe
-          ref={iframeRef}
-          key={previewKey}
-          onLoad={onPreviewLoad}
-          title="Proposal preview"
-          src={`/api/proposals/${proposalId}/editable`}
-          // While dragging, the iframe would swallow the pointer events.
-          className={`w-full flex-1 border-0 bg-[#333] ${resizing ? "pointer-events-none" : ""}`}
-        />
+        <div className="flex min-w-0 flex-1 flex-col">
+          {form && (
+            <SlideToolbar
+              typing={typing}
+              canUndo={history.can.undo}
+              canRedo={history.can.redo}
+              onUndo={() => travel("undo")}
+              onRedo={() => travel("redo")}
+              onBold={() => marks.current?.toggleBold()}
+            />
+          )}
+          <iframe
+            ref={iframeRef}
+            key={previewKey}
+            onLoad={onPreviewLoad}
+            title="Proposal preview"
+            src={`/api/proposals/${proposalId}/editable`}
+            // While dragging, the iframe would swallow the pointer events.
+            className={`w-full flex-1 border-0 bg-[#333] ${resizing ? "pointer-events-none" : ""}`}
+          />
+        </div>
       </div>
     </div>
   );

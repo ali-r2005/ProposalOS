@@ -5,7 +5,27 @@
  * lib/engine/simple/slide-text.ts). A text is editable when the slide shows it
  * as saved. One the template reshapes (a date written out) is changed in the
  * form instead: clicking it asks the editor to show its field.
+ *
+ * The slides follow the values: whatever changes them (typing in the form, undo)
+ * is shown at once, except what only the engine can draw, which waits for a save.
  */
+
+/** What the toolbar shows about the text being typed on. */
+export interface SlideTypingState {
+  /** `fixed`: the text can't be made bold, or its design already is. */
+  bold: "on" | "off" | "fixed";
+}
+
+export interface SlideMarkEditing {
+  /** Hand over the text being typed, without waiting for a pause. */
+  commit: () => void;
+  toggleBold: () => void;
+  /** Show the values as they are now. `revert` after an undo or redo: the text
+   *  being typed on changes too, and a change out of sight is scrolled to. */
+  refresh: (revert?: boolean) => void;
+  stop: () => void;
+}
+
 
 export interface SlideMarkHandlers {
   accent: string;
@@ -14,18 +34,26 @@ export interface SlideMarkHandlers {
   values: () => Record<string, unknown>;
   onEdit: (path: string[], value: unknown) => void;
   onReveal: (key: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** Null when no text is being typed on. */
+  onTyping: (state: SlideTypingState | null) => void;
 }
 
 const STYLE_ID = "proposalos-slide-mark-editing";
 /** Texts that belong to the template: any of them can be reworded. */
 const TEXTS_KEY = "_texts";
 /** Same rule as the `richText` helper that shows it. */
+const TYPING_PAUSE_MS = 500;
+/** From this weight on, bold words would look like the others. */
+const BOLD_WEIGHT = 600;
 const BOLD = /\*\*(\S(?:.*?\S)?)\*\*/g;
 
 const style = (accent: string) => `
 [data-edit][contenteditable] { cursor: text; outline: 2px dashed transparent; outline-offset: 4px; border-radius: 2px; transition: outline-color .15s; }
 [data-edit][contenteditable]:hover { outline-color: color-mix(in srgb, ${accent} 65%, transparent); }
 [data-edit][contenteditable]:focus { outline: 2px solid ${accent}; }
+[data-edit][contenteditable]:empty::before { content: "…"; opacity: .5; }
 [data-edit][data-edit-reveal] { cursor: pointer; }
 [data-edit][data-edit-reveal]:hover { outline: 2px dotted color-mix(in srgb, ${accent} 45%, transparent); outline-offset: 4px; }
 `;
@@ -36,12 +64,13 @@ const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
  *  wants, before `: ; ? ! »` and after `«`, are kept. */
 const plainSpaces = (text: string) => text.replace(/(«)?\u00a0(?![:;?!»])/g, (space, quote) => (quote ? space : " "));
 
-/** What is on the slide, as saved text: line breaks, and bold as `**bold**`. */
-function richSource(node: Node): string {
+/** What is on the slide, as saved text: line breaks, and bold as `**bold**`.
+ *  `lines`: the design shows the line breaks written in the text itself. */
+function sourceOf(node: Node, lines: boolean): string {
   let text = "";
   node.childNodes.forEach((child) => {
     if (child.nodeType === Node.TEXT_NODE) {
-      text += (child.textContent ?? "").replace(/[\r\n]+/g, " ");
+      text += lines ? (child.textContent ?? "") : (child.textContent ?? "").replace(/[\r\n]+/g, " ");
       return;
     }
     const name = child.nodeName;
@@ -49,7 +78,7 @@ function richSource(node: Node): string {
       text += "\n";
       return;
     }
-    const inner = richSource(child);
+    const inner = sourceOf(child, lines);
     if (name === "STRONG" || name === "B") {
       text += inner
         .split("\n")
@@ -59,6 +88,13 @@ function richSource(node: Node): string {
     else text += inner;
   });
   return text.replace(/\*{4}/g, "");
+}
+
+/** Saved text as the engine shows it (its `boldText` and `richText` helpers). */
+function htmlOf(text: string, bold: boolean, breaks: boolean): string {
+  const safe = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const marked = bold ? safe.replace(BOLD, "<strong>$1</strong>") : safe;
+  return breaks ? marked.trim().replace(/\r?\n/g, "<br>") : marked;
 }
 
 /** The pieces a list of words or paragraphs is shown as (same rule as the
@@ -83,8 +119,14 @@ export function writeAt(target: unknown, [key, ...rest]: string[], value: unknow
   return copy;
 }
 
-/** Make the marked texts of `doc` editable. Returns the cleanup. */
-export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandlers): () => void {
+interface SlideText {
+  element: HTMLElement;
+  commit: () => void;
+  show: () => boolean;
+}
+
+/** Make the marked texts of `doc` editable. */
+export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandlers): SlideMarkEditing {
   if (!doc.getElementById(STYLE_ID)) {
     const element = doc.createElement("style");
     element.id = STYLE_ID;
@@ -92,35 +134,75 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     doc.head.appendChild(element);
   }
   const stop = new AbortController();
-  /** The pieces of each split text, blanks kept so that numbers stay right. */
-  const pieces = new Map<string, { from: unknown; list: string[] }>();
+  const { signal } = stop;
+  const texts = new Map<Element, SlideText>();
+  /** The pieces of each split text, by its value. Blanks are kept, so that the
+   *  others keep their number. */
+  const pieces = new Map<string, Map<unknown, string[]>>();
 
   function piecesAt(mark: string, path: string[], split: string): string[] {
     const value = read(handlers.values(), path);
-    const known = pieces.get(mark);
-    if (known && known.from === value) return known.list;
-    const list = piecesOf(value, split);
-    pieces.set(mark, { from: value, list });
+    const known = pieces.get(mark) ?? new Map<unknown, string[]>();
+    pieces.set(mark, known);
+    const list = known.get(value) ?? piecesOf(value, split);
+    known.set(value, list);
     return list;
+  }
+
+  const typedOn = (): SlideText | undefined => (doc.activeElement ? texts.get(doc.activeElement) : undefined);
+
+  function boldState(): SlideTypingState["bold"] {
+    const element = typedOn()?.element;
+    if (!element || element.dataset.editBold !== "1") return "fixed";
+    if (Number(doc.defaultView?.getComputedStyle(element).fontWeight) >= BOLD_WEIGHT) return "fixed";
+    return doc.queryCommandState("bold") ? "on" : "off";
+  }
+
+  const report = () => handlers.onTyping(typedOn() ? { bold: boldState() } : null);
+
+  /** With only the caret in a word, bold applies to that word. */
+  function selectWord(): void {
+    const selection = doc.getSelection();
+    const node = selection?.anchorNode;
+    if (!selection?.isCollapsed || !node || node.nodeType !== Node.TEXT_NODE) return;
+    const text = node.textContent ?? "";
+    const letters = /[\p{L}\p{N}'’-]/u;
+    let start = selection.anchorOffset;
+    let end = start;
+    while (start > 0 && letters.test(text[start - 1])) start--;
+    while (end < text.length && letters.test(text[end])) end++;
+    if (start < selection.anchorOffset && end > selection.anchorOffset) selection.setBaseAndExtent(node, start, node, end);
+  }
+
+  function toggleBold(): void {
+    const text = typedOn();
+    if (!text || boldState() === "fixed") return;
+    selectWord();
+    const words = doc.getSelection()?.isCollapsed === false;
+    doc.execCommand("styleWithCSS", false, "false");
+    doc.execCommand("bold");
+    if (words) text.commit();
+    report();
   }
 
   doc.querySelectorAll<HTMLElement>("[data-edit]").forEach((element) => {
     const mark = element.dataset.edit ?? "";
     const path = mark.split("/").map(decodeURIComponent);
-    const { editSplit: split, editPart } = element.dataset;
-    const part = Number(editPart);
+    const split = element.dataset.editSplit;
+    const part = Number(element.dataset.editPart);
     const rich = element.dataset.editRich === "1";
-    const belongsToTemplate = path[0] === TEXTS_KEY;
+    const bold = rich || element.dataset.editBold === "1";
+    const original = path[0] === TEXTS_KEY ? (element.dataset.editOriginal ?? element.innerHTML) : null;
+    // The design keeps the line breaks of the text (`whitespace-pre-line`).
+    const lines = /^(pre|break-spaces)/.test(doc.defaultView?.getComputedStyle(element).whiteSpace ?? "");
     const on = <K extends keyof HTMLElementEventMap>(type: K, run: (event: HTMLElementEventMap[K]) => void) =>
-      element.addEventListener(type, run, { signal: stop.signal });
+      element.addEventListener(type, run, { signal });
 
-    const shown = () => plainSpaces(rich ? richSource(element) : (element.textContent ?? "")).trim();
-    const saved = split ? piecesAt(mark, path, split)[part] : read(handlers.values(), path);
-    const isText = typeof saved === "string" || typeof saved === "number";
-    const asShown = isText ? (rich ? String(saved).replace(BOLD, "$1") : String(saved)) : "";
-    // `<br>` leaves no space in textContent, so spaces are not compared.
-    const same = collapse(asShown).replace(/ /g, "") === collapse(element.textContent ?? "").replace(/ /g, "");
-    if (!belongsToTemplate && !(isText && same)) {
+    const saved = () => (split ? piecesAt(mark, path, split)[part] : read(handlers.values(), path));
+    const isText = (value: unknown): value is string | number => typeof value === "string" || typeof value === "number";
+    const first = saved();
+    const reshaped = element.dataset.editReshaped === "1" && collapse(String(first)) !== collapse(element.textContent ?? "");
+    if (original === null && (!isText(first) || reshaped)) {
       element.setAttribute("data-edit-reveal", "");
       element.title = handlers.hints.reveal;
       on("click", (event) => {
@@ -131,43 +213,23 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       return;
     }
 
-    element.setAttribute("contenteditable", rich ? "true" : "plaintext-only");
-    element.spellcheck = true;
-    element.title = handlers.hints.edit;
-    let before = "";
-    let beforeHtml = "";
-    on("focus", () => {
-      before = shown();
-      beforeHtml = element.innerHTML;
-    });
-    // Links on slides would navigate away instead of placing the caret.
-    on("click", (event) => event.preventDefault());
-    on("keydown", (event) => {
-      // The slides have shortcuts of their own (arrows, space).
-      event.stopPropagation();
-      if (event.key === "Escape") {
-        element.innerHTML = beforeHtml;
-        element.blur();
-      } else if (event.key === "Enter" && !event.isComposing) {
-        event.preventDefault();
-        if (rich) doc.execCommand("insertLineBreak");
-        else element.blur();
-      }
-    });
-    on("paste", (event) => {
-      event.preventDefault();
-      doc.execCommand("insertText", false, event.clipboardData?.getData("text/plain") ?? "");
-    });
-    on("drop", (event) => event.preventDefault());
-    on("blur", () => {
-      const text = shown();
-      if (text === before) return;
-      doc.querySelectorAll<HTMLElement>("[data-edit]").forEach((other) => {
-        const twin = other !== element && other.dataset.edit === mark && other.dataset.editPart === editPart;
-        if (twin && (other.dataset.editRich === "1") === rich && other.isContentEditable) other.innerHTML = element.innerHTML;
-      });
+    const typed = () => plainSpaces(bold ? sourceOf(element, lines) : (element.textContent ?? "")).trim();
+    const html = () => {
+      const value = saved();
+      if (value === undefined && original !== null) return original;
+      return isText(value) ? htmlOf(String(value), bold, rich) : "";
+    };
+    /** The text last handed over or shown: only another one is a change. */
+    let known = typed();
+    let pause: number | undefined;
+
+    function commit(): void {
+      window.clearTimeout(pause);
+      const text = typed();
+      if (text === known) return;
+      known = text;
       if (!split) {
-        const isNumber = typeof saved === "number" && text !== "" && Number.isFinite(Number(text));
+        const isNumber = typeof read(handlers.values(), path) === "number" && text !== "" && Number.isFinite(Number(text));
         handlers.onEdit(path, isNumber ? Number(text) : text);
         return;
       }
@@ -176,10 +238,117 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       list[part] = text;
       const kept = list.filter(Boolean);
       const next = Array.isArray(current) ? kept : kept.join(split === "words" ? ", " : "\n\n");
-      pieces.set(mark, { from: next, list });
+      pieces.get(mark)?.set(next, list);
       handlers.onEdit(path, next);
+    }
+
+    /** Show the saved value; true when the slide showed another one. */
+    function show(): boolean {
+      window.clearTimeout(pause);
+      const box = doc.createElement("div");
+      box.innerHTML = html();
+      const next = plainSpaces(bold ? sourceOf(box, lines) : (box.textContent ?? "")).trim();
+      if (next === typed()) {
+        known = next;
+        return false;
+      }
+      element.innerHTML = box.innerHTML;
+      known = typed();
+      if (doc.activeElement === element) {
+        doc.getSelection()?.selectAllChildren(element);
+        doc.getSelection()?.collapseToEnd();
+      }
+      return true;
+    }
+    texts.set(element, { element, commit, show });
+
+    element.setAttribute("contenteditable", bold ? "true" : "plaintext-only");
+    element.spellcheck = true;
+    element.title = handlers.hints.edit;
+    let before: unknown;
+    on("focus", () => {
+      before = read(handlers.values(), path);
+      report();
+    });
+    // Links on slides would navigate away instead of placing the caret.
+    on("click", (event) => event.preventDefault());
+    on("keydown", (event) => {
+      // The slides have shortcuts of their own (arrows, space).
+      event.stopPropagation();
+      const shortcut = event.ctrlKey || event.metaKey ? event.key.toLowerCase() : "";
+      if (shortcut === "b") {
+        event.preventDefault();
+        toggleBold();
+      } else if (shortcut === "z" || shortcut === "y") {
+        event.preventDefault();
+        if (shortcut === "y" || event.shiftKey) handlers.onRedo();
+        else handlers.onUndo();
+      } else if (event.key === "Escape") {
+        window.clearTimeout(pause);
+        if (read(handlers.values(), path) !== before) handlers.onEdit(path, before);
+        show();
+        element.blur();
+      } else if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        if (rich || lines) doc.execCommand("insertLineBreak");
+        else element.blur();
+      }
+    });
+    on("beforeinput", (event) => {
+      // Italic, underline: the slides have no such text. The browser's own undo
+      // knows nothing of the other changes.
+      if (event.inputType.startsWith("history")) {
+        event.preventDefault();
+        if (event.inputType === "historyRedo") handlers.onRedo();
+        else handlers.onUndo();
+      } else if (event.inputType.startsWith("format") && event.inputType !== "formatBold") event.preventDefault();
+    });
+    on("input", () => {
+      window.clearTimeout(pause);
+      pause = window.setTimeout(commit, TYPING_PAUSE_MS);
+    });
+    on("paste", (event) => {
+      event.preventDefault();
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      doc.execCommand("insertText", false, rich || lines ? text : text.replace(/\s*[\r\n]+\s*/g, " "));
+    });
+    on("drop", (event) => event.preventDefault());
+    on("blur", () => {
+      commit();
+      handlers.onTyping(null);
     });
   });
+  // To follow the caret, a browser also scrolls inside a slide, which cuts its
+  // overflow: its content would slip.
+  doc.addEventListener(
+    "scroll",
+    ({ target }) => {
+      if (!(target instanceof (doc.defaultView as Window & typeof globalThis).HTMLElement)) return;
+      if (target === doc.documentElement || target === doc.body) return;
+      if (doc.defaultView?.getComputedStyle(target).overflowY === "hidden") target.scrollTo(0, 0);
+    },
+    { capture: true, signal }
+  );
+  doc.addEventListener("selectionchange", () => typedOn() && report(), { signal });
 
-  return () => stop.abort();
+  return {
+    commit: () => typedOn()?.commit(),
+    toggleBold,
+    refresh(revert = false) {
+      const changed = [...texts.values()].filter((text) => (revert || text !== typedOn()) && text.show());
+      if (!revert || changed.length === 0) return;
+      const height = doc.defaultView?.innerHeight ?? 0;
+      const inSight = changed.some(({ element }) => {
+        const { top, bottom } = element.getBoundingClientRect();
+        return bottom > 0 && top < height;
+      });
+      if (inSight) return;
+      const top = changed[0].element.getBoundingClientRect().top - height / 2;
+      doc.defaultView?.scrollBy({ top, behavior: "smooth" });
+    },
+    stop() {
+      typedOn()?.commit();
+      stop.abort();
+    },
+  };
 }
