@@ -1,6 +1,7 @@
 import Handlebars from "handlebars";
 import { boldHtml } from "@/lib/engine/renderer/handlebars-engine";
 import type { BusinessContext, FormField, LoadedTemplate } from "@/lib/engine/types";
+import { SIZES_KEY, sizeOf } from "@/lib/forms/text-size";
 import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
 
 /**
@@ -14,6 +15,8 @@ import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
  * `data-edit` is a path in the proposal's values (`programme/0/morning`). Text
  * that belongs to the template (titles, labels) has no value: a changed one is
  * kept for this proposal only, under `_texts/<language>/<slide>/<text>`.
+ *
+ * A resized text has its size under `_sizes`, by the same path.
  *
  * Any text can hold `**bold**` words, whether or not its template planned for it.
  */
@@ -47,6 +50,13 @@ interface SlideInfo {
 
 const encode = (segment: string): string => encodeURIComponent(segment).replace(/'/g, "%27");
 const decode = (segment: string): string => decodeURIComponent(segment);
+/** ` style="font-size: …"` for a resized text; its path comes in pieces, because
+ *  of the loop indexes. Put on the slides by the engine, not by templates. */
+Handlebars.registerHelper("textSize", (...args: unknown[]) => {
+  const { data } = args.pop() as Handlebars.HelperOptions;
+  const size = sizeOf(data?.root as Record<string, unknown> | undefined, args.join(""));
+  return size === 1 ? "" : new Handlebars.SafeString(` style="font-size: ${size}em"`);
+});
 const fragment = (source: string): hbs.AST.Statement[] => Handlebars.parse(source).body;
 const isPath = (node: hbs.AST.Node): node is hbs.AST.PathExpression => node.type === "PathExpression";
 
@@ -54,6 +64,14 @@ const isPath = (node: hbs.AST.Node): node is hbs.AST.PathExpression => node.type
 const indexAt = (level: number) => `\u0000${level}\u0000`;
 const writePath = (text: string, loops: number): string =>
   text.replace(/\u0000(\d+)\u0000/g, (_, level) => (level === "0" ? "{{@root.index}}" : `{{@${"../".repeat(loops - Number(level))}index}}`));
+
+/** The same path as arguments of `textSize`. */
+const sizeCall = (path: string, loops: number): string =>
+  `{{textSize ${path
+    .split(/(\u0000\d+\u0000)/)
+    .filter(Boolean)
+    .map((piece) => (piece.startsWith("\u0000") ? writePath(piece, loops).slice(2, -2) : `"${piece}"`))
+    .join(" ")}}}`;
 
 function below(target: Target, parts: string[], info: SlideInfo): Target {
   if (target === "slide") return parts.length ? fromSlide(parts, info) : null;
@@ -154,9 +172,17 @@ class SlideTexts {
   private readonly info: SlideInfo;
   private readonly changed: Record<string, string>;
   private readonly editable: boolean;
+  private readonly resized: string[];
   private readonly dictionary: Record<string, unknown>;
 
-  constructor(info: SlideInfo, dictionary: Record<string, unknown>, changed: Record<string, string>, editable: boolean) {
+  constructor(
+    info: SlideInfo,
+    dictionary: Record<string, unknown>,
+    changed: Record<string, string>,
+    resized: string[],
+    editable: boolean
+  ) {
+    this.resized = resized;
     this.info = info;
     this.dictionary = dictionary;
     this.changed = changed;
@@ -190,7 +216,7 @@ class SlideTexts {
         }
       } else if (node.type === "MustacheStatement") {
         const mustache = node as hbs.AST.MustacheStatement;
-        const open = this.editable && place.isText ? this.mark(mustache, scope) : null;
+        const open = place.isText ? this.mark(mustache, scope) : null;
         const shown = this.withBold(mustache, scope, place.isText);
         if (open) marked++;
         run.push(...(open ? [...open, shown, ...fragment("</span>")] : [shown]));
@@ -230,12 +256,23 @@ class SlideTexts {
     return { ...call, params: [node.path as hbs.AST.PathExpression], strip: node.strip };
   }
 
-  /** The opening mark of a shown value, or null when it can't be edited. */
+  /** Does this proposal resize the text at `path` (in any row of a list)? */
+  private isResized(path: string): boolean {
+    const pieces = path.split(/\u0000\d+\u0000/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const pattern = new RegExp(`^${pieces.join("\\d+")}$`);
+    return this.resized.some((mark) => pattern.test(mark));
+  }
+
+  /** The opening mark of a shown value, or null when it can't be edited. For a
+   *  client, only what a resized text needs. */
   private mark(node: hbs.AST.MustacheStatement, scope: Scope): hbs.AST.Statement[] | null {
     const helper = node.params.length ? (node.path as hbs.AST.PathExpression).original : null;
     if (helper && helper !== "richText" && helper !== "longDate") return null;
     const target = resolve(helper ? node.params[0] : (node.path as hbs.AST.PathExpression), scope, this.info);
     if (!target || target === "slide") return null;
+    const path = target.path.join("/");
+    const size = this.isResized(path) ? sizeCall(path, scope.loops) : "";
+    if (!this.editable) return size ? fragment(`<span${size}>`) : null;
     const split = "split" in target ? ` data-edit-split="${target.split}" data-edit-part="${target.part}"` : "";
     const flags =
       (helper === "richText" ? ' data-edit-rich="1"' : "") +
@@ -243,7 +280,7 @@ class SlideTexts {
       (helper !== "longDate" && holdsBold(target.path, this.info) ? ' data-edit-bold="1"' : "");
     const key = target.path[0] === TEXTS_KEY ? decode(target.path[3]) : null;
     const original = key !== null && key in this.changed ? this.original(boldHtml(this.dictionary[key])) : "";
-    return fragment(writePath(`<span data-edit="${target.path.join("/")}"${split}${flags}${original}>`, scope.loops));
+    return fragment(writePath(`<span data-edit="${path}"${split}${flags}${original}`, scope.loops) + `${size}>`);
   }
 
   /** The template's own wording of a changed text, to undo the change. */
@@ -259,10 +296,16 @@ class SlideTexts {
     const shown = change === undefined ? text : boldHtml(change);
     const start = value.slice(0, value.indexOf(text));
     const end = value.slice(start.length + text.length);
-    if (!this.editable) return [this.content(node, start + shown + end)];
     const path = [TEXTS_KEY, this.info.lang, this.info.slide, id].map(encode).join("/");
+    const size = this.isResized(path) ? sizeCall(path, 0) : "";
+    if (!this.editable && !size) return [this.content(node, start + shown + end)];
     return [
-      this.content(node, `${start}<span data-edit="${path}" data-edit-bold="1"${change === undefined ? "" : this.original(text)}>`),
+      this.content(node, start),
+      ...fragment(
+        this.editable
+          ? `<span data-edit="${path}" data-edit-bold="1"${change === undefined ? "" : this.original(text)}${size}>`
+          : `<span${size}>`
+      ),
       this.content(node, shown),
       this.content(node, `</span>${end}`),
     ];
@@ -296,7 +339,8 @@ export function renderSlideTexts(
   const lang = String(data[LANG_KEY] ?? "");
   const changed = changedTexts(data, lang, slide);
   const { [I18N_KEY]: ownTexts, ...values } = data;
-  if (!editable && Object.keys(changed).length === 0 && !JSON.stringify(values).includes("**")) return null;
+  const resized = Object.keys((data[SIZES_KEY] as Record<string, unknown> | undefined) ?? {});
+  if (!editable && resized.length === 0 && Object.keys(changed).length === 0 && !JSON.stringify(values).includes("**")) return null;
 
   const expansion = template.blueprint.sections.find((section) => section.component === slide)?.expansion;
   const info: SlideInfo = {
@@ -307,7 +351,7 @@ export function renderSlideTexts(
   };
   const program = Handlebars.parse(html);
   const dictionary = (ownTexts ?? {}) as Record<string, unknown>;
-  new SlideTexts(info, dictionary, changed, editable).program(program, { contexts: ["slide"], loops: 0 }, new Place());
+  new SlideTexts(info, dictionary, changed, resized, editable).program(program, { contexts: ["slide"], loops: 0 }, new Place());
   // The blank lines around blocks were removed by parse(): not a second time.
   return Handlebars.compile(program, { ignoreStandalone: true })({ ...data, [I18N_KEY]: { ...dictionary, ...changed } });
 }

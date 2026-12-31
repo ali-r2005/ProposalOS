@@ -15,7 +15,7 @@ import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { useUserSettings } from "@/components/useUserSettings";
 import SlideToolbar from "@/components/SlideToolbar";
 import { useHistory } from "@/components/useHistory";
-import { enableSlideMarkEditing, writeAt, type SlideMarkEditing, type SlideTypingState } from "@/components/slideMarkEditing";
+import { enableSlideMarkEditing, read, writeAt, type SlideEdit, type SlideMarkEditing, type SlideTypingState } from "@/components/slideMarkEditing";
 import { useLocale } from "@/components/LocaleProvider";
 import { enableSlideTextEditing, isEditingSlideText } from "@/components/slideTextEditing";
 
@@ -58,6 +58,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const [fromSource, setFromSource] = useState<FormValues | null>(null);
   // Autosave bookkeeping: the latest context, whether it changed since the
   // last save, and whether a save is running (saves never overlap).
+  const sourceRef = useRef<FormValues | null>(null);
+  sourceRef.current = fromSource;
   const latest = useRef<Record<string, unknown> | null>(null);
   const dirty = useRef(false);
   const inFlight = useRef(false);
@@ -207,10 +209,14 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     updateValues({ [key]: value }, true, key);
   }
 
-  /** A text typed on a slide of a single-file template: `path` leads to it in
-   *  the values, or in the texts of the template changed for this proposal. */
-  function updateOnSlide([key, ...rest]: string[], value: unknown) {
-    updateValues({ [key]: writeAt(latest.current?.[key], rest, value) }, formKeys.includes(key));
+  /** Changes made on a slide of a single-file template: each path leads to a
+   *  value, or to a text or size of the template changed for this proposal. */
+  function updateOnSlide(...edits: SlideEdit[]) {
+    const changes: Record<string, unknown> = {};
+    for (const [[key, ...rest], value] of edits) {
+      changes[key] = writeAt(key in changes ? changes[key] : latest.current?.[key], rest, value);
+    }
+    updateValues(changes, true);
   }
 
   /** `byPerson` is false for texts pasted from Claude. Changes made in a row
@@ -221,7 +227,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     const next: Record<string, unknown> = { ...current, ...changes };
     if (form) {
       const others = editedKeys(current).filter((key) => !(key in changes));
-      next[EDITED_KEY] = byPerson ? [...others, ...Object.keys(changes)] : others;
+      next[EDITED_KEY] = byPerson ? [...others, ...Object.keys(changes).filter((key) => formKeys.includes(key))] : others;
     }
     history.record(current, what);
     replaceValues(next);
@@ -319,6 +325,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           accent: accent || "currentColor",
           hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal") },
           values: () => latest.current ?? {},
+          source: (path) => read(sourceRef.current, path),
           onEdit: updateOnSlide,
           onReveal: revealField,
           onUndo: () => travelRef.current("undo"),
@@ -463,6 +470,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
               onUndo={() => travel("undo")}
               onRedo={() => travel("redo")}
               onBold={() => marks.current?.toggleBold()}
+              onResize={(direction) => marks.current?.resize(direction)}
+              onRestore={() => marks.current?.restore()}
             />
           )}
           <iframe

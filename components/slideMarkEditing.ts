@@ -1,3 +1,5 @@
+import { MAX_SIZE, MIN_SIZE, SIZE_STEP, SIZES_KEY, sizeOf } from "@/lib/forms/text-size";
+
 /**
  * Typing on the slides of a single-file template, on the Edit page.
  *
@@ -14,12 +16,21 @@
 export interface SlideTypingState {
   /** `fixed`: the text can't be made bold, or its design already is. */
   bold: "on" | "off" | "fixed";
+  /** 1 is the size of the design. */
+  size: number;
+  /** Is there another wording, or size, to go back to? */
+  canRestore: boolean;
 }
 
 export interface SlideMarkEditing {
   /** Hand over the text being typed, without waiting for a pause. */
   commit: () => void;
   toggleBold: () => void;
+  /** One step bigger (1) or smaller (-1). */
+  resize: (direction: 1 | -1) => void;
+  /** Back to the wording of the template, or of the record, and to the size of
+   *  the design. */
+  restore: () => void;
   /** Show the values as they are now. `revert` after an undo or redo: the text
    *  being typed on changes too, and a change out of sight is scrolled to. */
   refresh: (revert?: boolean) => void;
@@ -27,12 +38,18 @@ export interface SlideMarkEditing {
 }
 
 
+/** A new value for a path; undefined takes the template's own again. */
+export type SlideEdit = [path: string[], value: unknown];
+
 export interface SlideMarkHandlers {
   accent: string;
   hints: { edit: string; reveal: string };
   /** The proposal's values as they are now, saved or not. */
   values: () => Record<string, unknown>;
-  onEdit: (path: string[], value: unknown) => void;
+  /** What the record the proposal was made from says at `path`, if known. */
+  source: (path: string[]) => unknown;
+  /** Several edits are one step of the history. */
+  onEdit: (...edits: SlideEdit[]) => void;
   onReveal: (key: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -104,7 +121,7 @@ function piecesOf(value: unknown, split: string): string[] {
   return parts.map((part) => String(part).trim()).filter(Boolean);
 }
 
-function read(values: unknown, path: string[]): unknown {
+export function read(values: unknown, path: string[]): unknown {
   return path.reduce<unknown>(
     (value, key) => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined),
     values
@@ -119,10 +136,16 @@ export function writeAt(target: unknown, [key, ...rest]: string[], value: unknow
   return copy;
 }
 
+const isText = (value: unknown): value is string | number => typeof value === "string" || typeof value === "number";
+
 interface SlideText {
   element: HTMLElement;
   commit: () => void;
   show: () => boolean;
+  /** Show the saved size; true when it was another one. */
+  showSize: () => boolean;
+  mark: string;
+  path: string[];
 }
 
 /** Make the marked texts of `doc` editable. */
@@ -158,7 +181,60 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     return doc.queryCommandState("bold") ? "on" : "off";
   }
 
-  const report = () => handlers.onTyping(typedOn() ? { bold: boldState() } : null);
+  /** What "Original text" puts back; none when it is there already. */
+  function restoring({ mark, path }: SlideText): SlideEdit[] {
+    const edits: SlideEdit[] = [];
+    const current = read(handlers.values(), path);
+    const own = path[0] === TEXTS_KEY ? undefined : handlers.source(path);
+    if (path[0] === TEXTS_KEY ? current !== undefined : isText(own) && own !== "" && own !== current) edits.push([path, own]);
+    if (sizeOf(handlers.values(), mark) !== 1) edits.push([[SIZES_KEY, mark], undefined]);
+    return edits;
+  }
+
+  function report(): void {
+    const text = typedOn();
+    handlers.onTyping(
+      text ? { bold: boldState(), size: sizeOf(handlers.values(), text.mark), canRestore: restoring(text).length > 0 } : null
+    );
+  }
+
+  function resize(direction: 1 | -1): void {
+    const text = typedOn();
+    if (!text) return;
+    text.commit();
+    const size = sizeOf(handlers.values(), text.mark);
+    const next = Math.round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, size + direction * SIZE_STEP)) * 10) / 10;
+    if (next === size) return;
+    handlers.onEdit([[SIZES_KEY, text.mark], next === 1 ? undefined : next]);
+    refresh(true);
+  }
+
+  function restore(): void {
+    const text = typedOn();
+    if (!text) return;
+    text.commit();
+    const edits = restoring(text);
+    if (edits.length === 0) return;
+    handlers.onEdit(...edits);
+    refresh(true);
+  }
+
+  function refresh(revert = false): void {
+    const changed = [...texts.values()].filter((text) => {
+      const resized = text.showSize();
+      return ((revert || text !== typedOn()) && text.show()) || resized;
+    });
+    report();
+    if (!revert || changed.length === 0) return;
+    const height = doc.defaultView?.innerHeight ?? 0;
+    const inSight = changed.some(({ element }) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return bottom > 0 && top < height;
+    });
+    if (inSight) return;
+    const top = changed[0].element.getBoundingClientRect().top - height / 2;
+    doc.defaultView?.scrollBy({ top, behavior: "smooth" });
+  }
 
   /** With only the caret in a word, bold applies to that word. */
   function selectWord(): void {
@@ -199,7 +275,6 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       element.addEventListener(type, run, { signal });
 
     const saved = () => (split ? piecesAt(mark, path, split)[part] : read(handlers.values(), path));
-    const isText = (value: unknown): value is string | number => typeof value === "string" || typeof value === "number";
     const first = saved();
     const reshaped = element.dataset.editReshaped === "1" && collapse(String(first)) !== collapse(element.textContent ?? "");
     if (original === null && (!isText(first) || reshaped)) {
@@ -230,7 +305,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       known = text;
       if (!split) {
         const isNumber = typeof read(handlers.values(), path) === "number" && text !== "" && Number.isFinite(Number(text));
-        handlers.onEdit(path, isNumber ? Number(text) : text);
+        handlers.onEdit([path, isNumber ? Number(text) : text]);
         return;
       }
       const current = read(handlers.values(), path);
@@ -239,7 +314,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       const kept = list.filter(Boolean);
       const next = Array.isArray(current) ? kept : kept.join(split === "words" ? ", " : "\n\n");
       pieces.get(mark)?.set(next, list);
-      handlers.onEdit(path, next);
+      handlers.onEdit([path, next]);
     }
 
     /** Show the saved value; true when the slide showed another one. */
@@ -260,7 +335,14 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       }
       return true;
     }
-    texts.set(element, { element, commit, show });
+    function showSize(): boolean {
+      const size = sizeOf(handlers.values(), mark);
+      const next = size === 1 ? "" : `${size}em`;
+      if (element.style.fontSize === next) return false;
+      element.style.fontSize = next;
+      return true;
+    }
+    texts.set(element, { element, mark, path, commit, show, showSize });
 
     element.setAttribute("contenteditable", bold ? "true" : "plaintext-only");
     element.spellcheck = true;
@@ -285,7 +367,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
         else handlers.onUndo();
       } else if (event.key === "Escape") {
         window.clearTimeout(pause);
-        if (read(handlers.values(), path) !== before) handlers.onEdit(path, before);
+        if (read(handlers.values(), path) !== before) handlers.onEdit([path, before]);
         show();
         element.blur();
       } else if (event.key === "Enter" && !event.isComposing) {
@@ -334,18 +416,9 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
   return {
     commit: () => typedOn()?.commit(),
     toggleBold,
-    refresh(revert = false) {
-      const changed = [...texts.values()].filter((text) => (revert || text !== typedOn()) && text.show());
-      if (!revert || changed.length === 0) return;
-      const height = doc.defaultView?.innerHeight ?? 0;
-      const inSight = changed.some(({ element }) => {
-        const { top, bottom } = element.getBoundingClientRect();
-        return bottom > 0 && top < height;
-      });
-      if (inSight) return;
-      const top = changed[0].element.getBoundingClientRect().top - height / 2;
-      doc.defaultView?.scrollBy({ top, behavior: "smooth" });
-    },
+    resize,
+    restore,
+    refresh,
     stop() {
       typedOn()?.commit();
       stop.abort();
