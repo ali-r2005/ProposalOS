@@ -36,6 +36,8 @@ export interface FormField {
   itemFields?: FormField[];
   /** For `type: "record-list"` — label for one row, e.g. "Hotel". Defaults to `label`. */
   itemLabel?: string;
+  /** The value is shown as a picture (set for the Edit page). */
+  picture?: boolean;
 }
 
 /** A group of fields — one wizard step. */

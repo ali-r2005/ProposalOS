@@ -1,6 +1,7 @@
 import type { Integration, IntegrationStatus } from "../types";
 import { frappeBaseUrl, frappeGet, FrappeHttpError } from "./client";
 import { listTemplateInCrm } from "./list-template";
+import { storePictureInCrm } from "./store-picture";
 import { recordProposalView } from "./track-proposal";
 
 const ENV = ["FRAPPE_CRM_API_KEY", "FRAPPE_CRM_API_SECRET"];
@@ -8,9 +9,10 @@ const ENV = ["FRAPPE_CRM_API_KEY", "FRAPPE_CRM_API_SECRET"];
 export const frappeIntegration: Integration = {
   id: "frappe-crm",
   name: "Frappe CRM",
-  description: "Prefills proposal forms from CRM deals, credits share-link views to the deal and lists new templates in the CRM.",
+  description: "Prefills proposal forms from CRM deals, credits share-link views to the deal, lists new templates in the CRM and keeps the pictures of the slides.",
   onProposalView: recordProposalView,
   onTemplateSaved: listTemplateInCrm,
+  storePicture: storePictureInCrm,
   env: ["FRAPPE_CRM_URL", ...ENV],
 
   async check(): Promise<IntegrationStatus> {

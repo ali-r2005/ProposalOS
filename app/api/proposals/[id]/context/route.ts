@@ -6,6 +6,8 @@ import { renderFromContext } from "@/lib/engine/core/pipeline";
 import { buildContext } from "@/lib/engine/core/context-builder";
 import { resolveLanguage, withoutLanguage } from "@/lib/engine/i18n/language";
 import { loadForms } from "@/lib/forms/form-generator";
+import { pictureFields } from "@/lib/engine/simple/slide-text";
+import { withPictureFields } from "@/lib/forms/slide-pictures";
 import { toErrorResponse } from "@/lib/utils/error-handler";
 
 /**
@@ -24,7 +26,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Proposal not found" }, { status: 404 });
     }
     const template = await loadTemplate(proposal.templateId);
-    const forms = await loadForms(template).catch(() => []);
+    const saved = await loadForms(template).catch(() => []);
+    const pictures = pictureFields(template);
+    const forms = saved.map((group) => ({ ...group, fields: withPictureFields(group.fields, pictures) }));
     return NextResponse.json({
       context: proposal.context,
       templateId: proposal.templateId,

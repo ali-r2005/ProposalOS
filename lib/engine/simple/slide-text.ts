@@ -2,6 +2,7 @@ import Handlebars from "handlebars";
 import { boldHtml } from "@/lib/engine/renderer/handlebars-engine";
 import type { BusinessContext, FormField, LoadedTemplate } from "@/lib/engine/types";
 import { SIZES_KEY, sizeOf } from "@/lib/forms/text-size";
+import { IMAGES_KEY } from "@/lib/forms/slide-pictures";
 import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
 
 /**
@@ -18,6 +19,10 @@ import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
  *
  * A resized text has its size under `_sizes`, by the same path.
  *
+ * Pictures are marked too, with `data-edit-img`: the path of their value, or
+ * `_images/<address>` for a picture of the template, replaced for this proposal
+ * wherever it appears.
+ *
  * Any text can hold `**bold**` words, whether or not its template planned for it.
  */
 export const TEXTS_KEY = "_texts";
@@ -28,6 +33,9 @@ const MIN_LITERAL = 2;
 /** Values a person writes freely. In the others (a number, a choice) bold marks
  *  would change what the value is. */
 const FREE_TEXT = new Set(["text", "textarea"]);
+const PICTURE_TYPES = new Set(["url", "text", "image-list"]);
+/** A `src` in literal HTML, up to its closing quote or the end. */
+const SRC = /(\s)src\s*=\s*(["'])((?:(?!\2)[^])*)(\2?)/gi;
 
 /** Where a name leads: a path in the values, one piece of a split text, the
  *  slide itself, or nowhere a person could edit. */
@@ -38,6 +46,8 @@ interface Scope {
   contexts: Target[];
   /** Loops around, to write `@index` of an outer one. */
   loops: number;
+  /** Set where the slide shows something else, as this picture is missing. */
+  missing?: string;
 }
 
 /** The part of the slide's own data that decides what a name means. */
@@ -113,16 +123,20 @@ function rowOf(list: hbs.AST.Expression, scope: Scope, info: SlideInfo): Target 
   return target && target !== "slide" && !("split" in target) ? { path: [...target.path, index] } : null;
 }
 
-/** Can the text saved at `path` hold bold words? */
-function holdsBold(path: string[], info: SlideInfo): boolean {
-  if (path[0] === TEXTS_KEY) return true;
+/** The form field a path leads to. */
+function fieldAt(path: string[], info: SlideInfo): FormField | undefined {
   let field: FormField | undefined;
   for (const segment of path.map(decode)) {
     if (/^(\d+|\u0000\d+\u0000)$/.test(segment)) continue;
     field = field ? field.itemFields?.find((candidate) => candidate.key === segment) : info.fields.get(segment);
-    if (!field) return false;
+    if (!field) return undefined;
   }
-  return field !== undefined && FREE_TEXT.has(field.type);
+  return field;
+}
+
+/** Can the text saved at `path` hold bold words? */
+function holdsBold(path: string[], info: SlideInfo): boolean {
+  return path[0] === TEXTS_KEY || FREE_TEXT.has(fieldAt(path, info)?.type ?? "");
 }
 
 /** Follows the HTML just enough to know what is text (the slide's markup was
@@ -174,14 +188,23 @@ class SlideTexts {
   private readonly editable: boolean;
   private readonly resized: string[];
   private readonly dictionary: Record<string, unknown>;
+  private readonly images: Record<string, string>;
+  /** Paths shown as a picture, found on the way. `known`: those of the whole
+   *  slide, from an earlier reading. */
+  readonly pictures = new Set<string>();
+  private readonly known: Set<string>;
 
   constructor(
     info: SlideInfo,
     dictionary: Record<string, unknown>,
     changed: Record<string, string>,
     resized: string[],
+    images: Record<string, string>,
+    known: Set<string>,
     editable: boolean
   ) {
+    this.images = images;
+    this.known = known;
     this.resized = resized;
     this.info = info;
     this.dictionary = dictionary;
@@ -202,12 +225,12 @@ class SlideTexts {
       marked = 0;
     };
 
-    for (const node of program.body) {
+    for (const [at, node] of program.body.entries()) {
       if (node.type === "ContentStatement") {
         for (const piece of place.split((node as hbs.AST.ContentStatement).value)) {
           if (!piece.text) {
             flush();
-            body.push(this.content(node, piece.value));
+            body.push(...this.withImages(node, piece.value, program.body[at + 1], scope));
           } else {
             const literal = this.literal(node, piece.value);
             if (literal.length > 1) marked++;
@@ -235,15 +258,79 @@ class SlideTexts {
     const loops = scope.loops + 1;
     const inside: Scope =
       name === "each"
-        ? { contexts: [...scope.contexts, rowOf(block.params[0], scope, this.info)], loops }
+        ? { ...scope, contexts: [...scope.contexts, rowOf(block.params[0], scope, this.info)], loops }
         : name === "times"
           ? { ...scope, loops }
           : name === "with"
             ? { ...scope, contexts: [...scope.contexts, resolve(block.params[0], scope, this.info)] }
             : scope;
     // A branch leaves the HTML where it found it, so `place` stays right.
-    if (block.program) this.program(block.program, inside, place);
-    if (block.inverse) this.program(block.inverse, scope, place);
+    const missing = name === "if" || name === "unless" ? this.pictureAt(block.params[0], scope) : null;
+    const without = missing && this.known.has(missing) ? { ...inside, missing } : inside;
+    if (block.program) this.program(block.program, name === "unless" ? without : inside, place);
+    if (block.inverse) this.program(block.inverse, name === "if" ? without : scope, place);
+  }
+
+  /** The path of a value that can be a picture's address. */
+  private pictureAt(node: hbs.AST.Expression, scope: Scope): string | null {
+    const target = resolve(node, scope, this.info);
+    if (!target || target === "slide" || "split" in target) return null;
+    const field = fieldAt(target.path, this.info);
+    if (!field || !PICTURE_TYPES.has(field.type)) return null;
+    // A list of pictures is not one: its items are.
+    if (field.type === "image-list" && decode(target.path[target.path.length - 1]) === field.key) return null;
+    return target.path.join("/");
+  }
+
+  /** Where the address of a picture comes from, when it isn't written there:
+   *  `{{photo}}`, or `{{#if photo}}{{photo}}{{else}}assets/x.jpg{{/if}}`. */
+  private source(next: hbs.AST.Statement | undefined, scope: Scope): { path: string; fallback?: string } | null {
+    if (next?.type === "MustacheStatement") {
+      const mustache = next as hbs.AST.MustacheStatement;
+      const path = mustache.params.length ? null : this.pictureAt(mustache.path as hbs.AST.PathExpression, scope);
+      return path === null ? null : { path };
+    }
+    if (next?.type !== "BlockStatement") return null;
+    const block = next as hbs.AST.BlockStatement;
+    if ((block.path as hbs.AST.PathExpression).original !== "if" || block.program.body.length !== 1) return null;
+    const inner = this.source(block.program.body[0], scope);
+    if (!inner || inner.path !== this.pictureAt(block.params[0], scope)) return null;
+    const other = block.inverse?.body ?? [];
+    if (!other.every((node) => node.type === "ContentStatement")) return inner;
+    return { path: inner.path, fallback: other.map((node) => (node as hbs.AST.ContentStatement).value).join("") };
+  }
+
+  /** Literal HTML with its pictures marked, and the replaced ones replaced. */
+  private withImages(node: hbs.AST.Statement, html: string, next: hbs.AST.Statement | undefined, scope: Scope): hbs.AST.Statement[] {
+    const out: hbs.AST.Statement[] = [];
+    let done = 0;
+    for (const match of html.matchAll(SRC)) {
+      const [whole, space, quote, address, closed] = match;
+      const after = match.index + whole.length;
+      let mark: string;
+      let shown = address;
+      if (closed) {
+        if (!address.trim()) continue;
+        const change = this.images[address];
+        if (change !== undefined) shown = Handlebars.escapeExpression(change);
+        mark =
+          scope.missing !== undefined
+            ? `data-edit-img="${scope.missing}" data-edit-missing="1" `
+            : `data-edit-img="${encode(IMAGES_KEY)}/${encode(address)}"${change === undefined ? "" : ` data-edit-fallback="${address}"`} `;
+      } else {
+        const source = address === "" && after === html.length ? this.source(next, scope) : null;
+        if (!source) continue;
+        this.pictures.add(source.path);
+        mark = `data-edit-img="${source.path}"${source.fallback ? ` data-edit-fallback="${source.fallback}"` : ""} `;
+      }
+      if (!this.editable && shown === address) continue;
+      out.push(this.content(node, html.slice(done, match.index) + space));
+      if (this.editable) out.push(...fragment(writePath(mark, scope.loops)));
+      out.push(this.content(node, `src=${quote}${shown}${closed}`));
+      done = after;
+    }
+    out.push(this.content(node, html.slice(done)));
+    return out;
   }
 
   /** The same value, showing its bold words in a text and leaving their marks
@@ -316,16 +403,50 @@ class SlideTexts {
   }
 }
 
+function slideInfo(template: LoadedTemplate, slide: string, lang: string): SlideInfo {
+  const expansion = template.blueprint.sections.find((section) => section.component === slide)?.expansion;
+  return {
+    slide,
+    lang,
+    repeat: typeof expansion === "object" && expansion.strategy === "repeat" ? expansion.collection : undefined,
+    fields: new Map((template.inline?.forms ?? []).flatMap((step) => step.fields).map((field) => [field.key, field])),
+  };
+}
+
+const start = (): Scope => ({ contexts: ["slide"], loops: 0 });
+
+/** The paths a slide shows as pictures. */
+function picturesOf(info: SlideInfo, html: string): Set<string> {
+  const reader = new SlideTexts(info, {}, {}, [], {}, new Set(), true);
+  reader.program(Handlebars.parse(html), start(), new Place());
+  return reader.pictures;
+}
+
+/** The form fields a single-file template shows as pictures, as `field` or
+ *  `list.field`. */
+export function pictureFields(template: LoadedTemplate): Set<string> {
+  const keys = new Set<string>();
+  for (const [slide, component] of Object.entries(template.inline?.components ?? {})) {
+    for (const path of picturesOf(slideInfo(template, slide, ""), component)) {
+      keys.add(path.split("/").map(decode).filter((segment) => !/^(\d+|\u0000\d+\u0000)$/.test(segment)).join("."));
+    }
+  }
+  return keys;
+}
+
+function textValues(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
 /** The texts of the template changed in this proposal, for one slide. */
 function changedTexts(data: BusinessContext, lang: string, slide: string): Record<string, string> {
   const all = data[TEXTS_KEY] as Record<string, Record<string, Record<string, unknown>>> | undefined;
-  const texts = all?.[lang]?.[slide];
-  if (!texts || typeof texts !== "object") return {};
-  return Object.fromEntries(Object.entries(texts).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  return textValues(all?.[lang]?.[slide]);
 }
 
 /**
- * Render one slide with the texts changed in this proposal; `editable` adds the
+ * Render one slide with the texts and pictures changed in this proposal; `editable` adds the
  * marks of the Edit page. Returns null when there is nothing to add (no bold
  * word either), so that the usual (cached) rendering is used.
  */
@@ -340,18 +461,15 @@ export function renderSlideTexts(
   const changed = changedTexts(data, lang, slide);
   const { [I18N_KEY]: ownTexts, ...values } = data;
   const resized = Object.keys((data[SIZES_KEY] as Record<string, unknown> | undefined) ?? {});
-  if (!editable && resized.length === 0 && Object.keys(changed).length === 0 && !JSON.stringify(values).includes("**")) return null;
+  const images = textValues(data[IMAGES_KEY]);
+  const isChanged = [resized, Object.keys(changed), Object.keys(images)].some((list) => list.length > 0);
+  if (!editable && !isChanged && !JSON.stringify(values).includes("**")) return null;
 
-  const expansion = template.blueprint.sections.find((section) => section.component === slide)?.expansion;
-  const info: SlideInfo = {
-    slide,
-    lang,
-    repeat: typeof expansion === "object" && expansion.strategy === "repeat" ? expansion.collection : undefined,
-    fields: new Map((template.inline?.forms ?? []).flatMap((step) => step.fields).map((field) => [field.key, field])),
-  };
+  const info = slideInfo(template, slide, lang);
+  const known = editable ? picturesOf(info, html) : new Set<string>();
   const program = Handlebars.parse(html);
   const dictionary = (ownTexts ?? {}) as Record<string, unknown>;
-  new SlideTexts(info, dictionary, changed, resized, editable).program(program, { contexts: ["slide"], loops: 0 }, new Place());
+  new SlideTexts(info, dictionary, changed, resized, images, known, editable).program(program, start(), new Place());
   // The blank lines around blocks were removed by parse(): not a second time.
   return Handlebars.compile(program, { ignoreStandalone: true })({ ...data, [I18N_KEY]: { ...dictionary, ...changed } });
 }

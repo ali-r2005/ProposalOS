@@ -13,9 +13,11 @@ import type { FormGroup } from "@/lib/engine/types";
 import type { FormValues } from "@/lib/forms/claude-request";
 import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { useUserSettings } from "@/components/useUserSettings";
+import { PictureDialog, PicturePickerProvider, type PicturePlace } from "@/components/PicturePicker";
+import { IMAGES_KEY, slideStructure } from "@/lib/forms/slide-pictures";
 import SlideToolbar from "@/components/SlideToolbar";
 import { useHistory } from "@/components/useHistory";
-import { enableSlideMarkEditing, read, writeAt, type SlideEdit, type SlideMarkEditing, type SlideTypingState } from "@/components/slideMarkEditing";
+import { enableSlideMarkEditing, read, writeAt, type SlideEdit, type SlideMarkEditing, type SlidePicture, type SlideTypingState } from "@/components/slideMarkEditing";
 import { useLocale } from "@/components/LocaleProvider";
 import { enableSlideTextEditing, isEditingSlideText } from "@/components/slideTextEditing";
 
@@ -30,6 +32,8 @@ interface ProposalFormInfo {
   templateName: string;
   lang: string;
 }
+/** Typing an address by hand should not draw the slides at every letter. */
+const REDRAW_DELAY_MS = 250;
 type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
 function clampPanel(width: number): number {
@@ -70,6 +74,11 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   /** Typing on the slides of a single-file template, with its toolbar. */
   const marks = useRef<SlideMarkEditing | null>(null);
   const [typing, setTyping] = useState<SlideTypingState | null>(null);
+  const [picturePlace, setPicturePlace] = useState<PicturePlace | null>(null);
+  /** The slides drawn from values not saved yet; null: as saved. */
+  const [draft, setDraft] = useState<string | null>(null);
+  /** The structure of the values the slides on screen were drawn from. */
+  const drawn = useRef<string | null>(null);
   const history = useHistory<Record<string, unknown>>();
   /** The values as last saved: going back to them leaves nothing to save. */
   const lastSaved = useRef<Record<string, unknown> | null>(null);
@@ -139,6 +148,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           setRecompute(data.recompute === true);
           setFormKeys(data.formKeys ?? []);
           setForm(data.form ?? null);
+          drawn.current = data.form ? slideStructure(data.form.groups, data.context) : null;
           if (data.form && data.templateId) loadSource(data.templateId, data.form.lang, data.context, data.formKeys ?? []);
         } else setError(data.error ?? "Failed to load context");
       })
@@ -164,6 +174,43 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       });
   }
 
+  /** Structure of some values, for the form on screen (null: not such a form). */
+  const structureRef = useRef<(values: Record<string, unknown>) => string | null>(() => null);
+  structureRef.current = (values) => (form ? slideStructure(form.groups, values) : null);
+
+  /** Shows the slides again, as saved (null) or as drawn, at the same place. */
+  const reloadPreview = useCallback((html: string | null) => {
+    try {
+      previewScroll.current = iframeRef.current?.contentWindow?.scrollY ?? 0;
+    } catch {
+      previewScroll.current = 0;
+    }
+    setDraft(html);
+    setPreviewKey((k) => k + 1);
+  }, []);
+
+  // A photo where there was none, a day more or less: only the engine can draw
+  // those, so it does, without saving.
+  useEffect(() => {
+    if (!context || drawn.current === null || structureRef.current(context) === drawn.current) return;
+    const stop = new AbortController();
+    const wait = window.setTimeout(() => {
+      http
+        .post<{ html: string }>(`/api/proposals/${proposalId}/editable`, { context }, { signal: stop.signal })
+        .then(({ data }) => {
+          drawn.current = structureRef.current(context);
+          reloadPreview(data.html);
+        })
+        .catch(() => {
+          // Still on the slides after the next save.
+        });
+    }, REDRAW_DELAY_MS);
+    return () => {
+      window.clearTimeout(wait);
+      stop.abort();
+    };
+  }, [context, proposalId, reloadPreview]);
+
   /** Saves the latest context; runs again afterwards if it changed meanwhile. */
   const save = useCallback(async () => {
     if (!latest.current || inFlight.current) return;
@@ -185,13 +232,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         return;
       }
       lastSaved.current = saving;
-      // Reload the preview with the re-rendered html, keeping its scroll position.
-      try {
-        previewScroll.current = iframeRef.current?.contentWindow?.scrollY ?? 0;
-      } catch {
-        previewScroll.current = 0;
-      }
-      setPreviewKey((k) => k + 1);
+      drawn.current = structureRef.current(saving);
+      reloadPreview(null);
       setStatus(dirty.current ? "pending" : "saved");
     } catch (err) {
       dirty.current = true;
@@ -203,7 +245,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     // Changes typed during the save: autosave saves them too; otherwise they
     // wait for the Save button.
     if (dirty.current && autosaveRef.current) void save();
-  }, [proposalId]);
+  }, [proposalId, reloadPreview]);
 
   function updateKey(key: string, value: unknown) {
     updateValues({ [key]: value }, true, key);
@@ -217,6 +259,33 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       changes[key] = writeAt(key in changes ? changes[key] : latest.current?.[key], rest, value);
     }
     updateValues(changes, true);
+  }
+
+  /** Opens the window for a picture clicked on a slide. */
+  function changePicture({ path, shown }: SlidePicture) {
+    const values = latest.current ?? {};
+    const current = read(values, path);
+    if (path[0] === IMAGES_KEY) {
+      setPicturePlace({
+        src: shown,
+        set: (url) => updateOnSlide([path, url]),
+        restore: current === undefined ? undefined : () => updateOnSlide([path, undefined]),
+      });
+      return;
+    }
+    const own = read(sourceRef.current, path);
+    const list = path.slice(0, -1);
+    const items = read(values, list);
+    setPicturePlace({
+      src: shown,
+      set: (url) => updateOnSlide([path, url]),
+      restore: typeof own === "string" && own && own !== current ? () => updateOnSlide([path, own]) : undefined,
+      remove: !current
+        ? undefined
+        : Array.isArray(items)
+          ? () => updateOnSlide([list, items.filter((_, index) => String(index) !== path[path.length - 1])])
+          : () => updateOnSlide([path, ""]),
+    });
   }
 
   /** `byPerson` is false for texts pasted from Claude. Changes made in a row
@@ -323,11 +392,12 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       if (form) {
         const editing = enableSlideMarkEditing(doc, {
           accent: accent || "currentColor",
-          hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal") },
+          hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal"), picture: t("picture.title") },
           values: () => latest.current ?? {},
           source: (path) => read(sourceRef.current, path),
           onEdit: updateOnSlide,
           onReveal: revealField,
+          onPicture: changePicture,
           onUndo: () => travelRef.current("undo"),
           onRedo: () => travelRef.current("redo"),
           onTyping: setTyping,
@@ -435,7 +505,9 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           {loading && <p className="text-sm text-[var(--app-muted)]">Loading context…</p>}
           {context && form ? (
             <div className="space-y-8">
-              <ProposalFields groups={form.groups} values={context} fromSource={fromSource} onChange={updateKey} />
+              <PicturePickerProvider value={setPicturePlace}>
+                <ProposalFields groups={form.groups} values={context} fromSource={fromSource} onChange={updateKey} />
+              </PicturePickerProvider>
               <ClaudeHandover
                 templateName={form.templateName}
                 language={form.lang}
@@ -480,11 +552,13 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
             onLoad={onPreviewLoad}
             title="Proposal preview"
             src={`/api/proposals/${proposalId}/editable`}
+            srcDoc={draft ?? undefined}
             // While dragging, the iframe would swallow the pointer events.
             className={`w-full flex-1 border-0 bg-[#333] ${resizing ? "pointer-events-none" : ""}`}
           />
         </div>
       </div>
+      {picturePlace && <PictureDialog place={picturePlace} onClose={() => setPicturePlace(null)} />}
     </div>
   );
 }

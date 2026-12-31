@@ -20,7 +20,7 @@ export interface IntegrationStatus {
   missingEnv?: string[];
 }
 
-export interface Integration extends ProposalViewHooks, TemplateHooks {
+export interface Integration extends ProposalViewHooks, TemplateHooks, PictureHooks {
   id: string;
   name: string;
   description: string;
@@ -56,4 +56,16 @@ export interface TemplateSavedEvent {
 export interface TemplateHooks {
   /** Optional: make the template known to the remote app. Throws when it failed. */
   onTemplateSaved?(event: TemplateSavedEvent): Promise<void>;
+}
+
+/** A picture for the slides, checked and ready to be kept. */
+export interface PictureFile {
+  name: string;
+  type: string;
+  bytes: Uint8Array<ArrayBuffer>;
+}
+
+export interface PictureHooks {
+  /** Optional: keep the picture and return a public address. Throws when it failed. */
+  storePicture?(file: PictureFile): Promise<string>;
 }

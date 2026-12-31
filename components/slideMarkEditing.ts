@@ -1,3 +1,4 @@
+import { IMAGES_KEY } from "@/lib/forms/slide-pictures";
 import { MAX_SIZE, MIN_SIZE, SIZE_STEP, SIZES_KEY, sizeOf } from "@/lib/forms/text-size";
 
 /**
@@ -7,6 +8,9 @@ import { MAX_SIZE, MIN_SIZE, SIZE_STEP, SIZES_KEY, sizeOf } from "@/lib/forms/te
  * lib/engine/simple/slide-text.ts). A text is editable when the slide shows it
  * as saved. One the template reshapes (a date written out) is changed in the
  * form instead: clicking it asks the editor to show its field.
+ *
+ * Pictures are marked with `data-edit-img` and changed in a window the editor
+ * opens on a click.
  *
  * The slides follow the values: whatever changes them (typing in the form, undo)
  * is shown at once, except what only the engine can draw, which waits for a save.
@@ -41,9 +45,16 @@ export interface SlideMarkEditing {
 /** A new value for a path; undefined takes the template's own again. */
 export type SlideEdit = [path: string[], value: unknown];
 
+/** A picture that was clicked. */
+export interface SlidePicture {
+  path: string[];
+  /** The address of what the slide shows there now. */
+  shown: string;
+}
+
 export interface SlideMarkHandlers {
   accent: string;
-  hints: { edit: string; reveal: string };
+  hints: { edit: string; reveal: string; picture: string };
   /** The proposal's values as they are now, saved or not. */
   values: () => Record<string, unknown>;
   /** What the record the proposal was made from says at `path`, if known. */
@@ -51,6 +62,7 @@ export interface SlideMarkHandlers {
   /** Several edits are one step of the history. */
   onEdit: (...edits: SlideEdit[]) => void;
   onReveal: (key: string) => void;
+  onPicture: (picture: SlidePicture) => void;
   onUndo: () => void;
   onRedo: () => void;
   /** Null when no text is being typed on. */
@@ -71,6 +83,8 @@ const style = (accent: string) => `
 [data-edit][contenteditable]:hover { outline-color: color-mix(in srgb, ${accent} 65%, transparent); }
 [data-edit][contenteditable]:focus { outline: 2px solid ${accent}; }
 [data-edit][contenteditable]:empty::before { content: "…"; opacity: .5; }
+html[data-over-picture] * { cursor: pointer !important; }
+[data-edit-img][data-over] { outline: 6px solid ${accent}; outline-offset: -6px; }
 [data-edit][data-edit-reveal] { cursor: pointer; }
 [data-edit][data-edit-reveal]:hover { outline: 2px dotted color-mix(in srgb, ${accent} 45%, transparent); outline-offset: 4px; }
 `;
@@ -219,20 +233,55 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     refresh(true);
   }
 
+  /** Show the saved picture; true when the slide showed another one. Where one
+   *  appears or goes, the slide changes too: the editor has it drawn again. */
+  function showPicture(image: HTMLImageElement): boolean {
+    if (image.dataset.editMissing === "1") return false;
+    const path = (image.dataset.editImg ?? "").split("/").map(decodeURIComponent);
+    const value = read(handlers.values(), path);
+    const own = image.dataset.editFallback ?? (path[0] === IMAGES_KEY ? path[1] : undefined);
+    const next = typeof value === "string" && value ? value : own;
+    if (next === undefined || image.getAttribute("src") === next) return false;
+    image.setAttribute("src", next);
+    return true;
+  }
+
+  /** The picture under the pointer, unless a text to type on is above it. A
+   *  picture is often covered, by a shade or by the box of a text. */
+  function pictureUnder(event: MouseEvent): HTMLImageElement | null {
+    for (const element of doc.elementsFromPoint(event.clientX, event.clientY)) {
+      if (element.closest("[data-edit]")) return null;
+      if (element.matches("img[data-edit-img]")) return element as HTMLImageElement;
+    }
+    return null;
+  }
+
+  let over: HTMLImageElement | null = null;
+  function pointAt(image: HTMLImageElement | null): void {
+    if (image === over) return;
+    over?.removeAttribute("data-over");
+    over = image;
+    over?.setAttribute("data-over", "");
+    doc.documentElement.toggleAttribute("data-over-picture", image !== null);
+    doc.documentElement.title = image ? handlers.hints.picture : "";
+  }
+
   function refresh(revert = false): void {
     const changed = [...texts.values()].filter((text) => {
       const resized = text.showSize();
       return ((revert || text !== typedOn()) && text.show()) || resized;
     });
+    const pictures = [...doc.querySelectorAll<HTMLImageElement>("img[data-edit-img]")].filter(showPicture);
     report();
-    if (!revert || changed.length === 0) return;
+    const moved = [...changed.map(({ element }) => element), ...pictures];
+    if (!revert || moved.length === 0) return;
     const height = doc.defaultView?.innerHeight ?? 0;
-    const inSight = changed.some(({ element }) => {
+    const inSight = moved.some((element) => {
       const { top, bottom } = element.getBoundingClientRect();
       return bottom > 0 && top < height;
     });
     if (inSight) return;
-    const top = changed[0].element.getBoundingClientRect().top - height / 2;
+    const top = moved[0].getBoundingClientRect().top - height / 2;
     doc.defaultView?.scrollBy({ top, behavior: "smooth" });
   }
 
@@ -400,6 +449,22 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       handlers.onTyping(null);
     });
   });
+  /** A click away from a text being typed on only ends the typing. */
+  let endsTyping = false;
+  doc.addEventListener("mousedown", () => void (endsTyping = typedOn() !== undefined), { capture: true, signal });
+  doc.addEventListener("mousemove", (event) => pointAt(typedOn() ? null : pictureUnder(event)), { signal });
+  doc.documentElement.addEventListener("mouseleave", () => pointAt(null), { signal });
+  doc.addEventListener(
+    "click",
+    (event) => {
+      const image = endsTyping ? null : pictureUnder(event);
+      if (!image) return;
+      event.preventDefault();
+      event.stopPropagation();
+      handlers.onPicture({ path: (image.dataset.editImg ?? "").split("/").map(decodeURIComponent), shown: image.currentSrc || image.src });
+    },
+    { capture: true, signal }
+  );
   // To follow the caret, a browser also scrolls inside a slide, which cuts its
   // overflow: its content would slip.
   doc.addEventListener(
@@ -421,6 +486,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     refresh,
     stop() {
       typedOn()?.commit();
+      pointAt(null);
       stop.abort();
     },
   };

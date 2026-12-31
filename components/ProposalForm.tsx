@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { http, toErrorMessage } from "@/lib/utils/http";
+import { PictureThumbs } from "@/components/PicturePicker";
 import type { FormField, FormGroup } from "@/lib/engine/types";
 
 type RecordValue = Record<string, unknown>;
@@ -213,18 +214,21 @@ function RecordFieldInput({
   if (field.type === "image-list") {
     const urls = Array.isArray(value) ? (value as string[]) : [];
     return (
-      <textarea
-        className={base}
-        rows={3}
-        placeholder="One image URL per line"
-        value={urls.join("\n")}
-        onChange={(e) => onChange(e.target.value.split("\n").map((s) => s.trim()).filter(Boolean))}
-      />
+      <div>
+        <PictureThumbs urls={urls} onChange={onChange} />
+        <textarea
+          className={base}
+          rows={3}
+          placeholder="One image URL per line"
+          value={urls.join("\n")}
+          onChange={(e) => onChange(e.target.value.split("\n").map((s) => s.trim()).filter(Boolean))}
+        />
+      </div>
     );
   }
 
   const inputType = field.type === "number" ? "number" : field.type === "url" ? "url" : "text";
-  return (
+  const input = (
     <input
       type={inputType}
       className={base}
@@ -232,6 +236,13 @@ function RecordFieldInput({
       value={(value as string | number) ?? ""}
       onChange={(e) => onChange(field.type === "number" ? numberOrBlank(e.target.value) : e.target.value)}
     />
+  );
+  if (!field.picture) return input;
+  return (
+    <div>
+      <PictureThumbs urls={value ? [String(value)] : []} max={1} onChange={([url]) => onChange(url ?? "")} />
+      {input}
+    </div>
   );
 }
 
