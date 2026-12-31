@@ -1,4 +1,4 @@
-import type { Integration, IntegrationStatus, PictureFile, ProposalViewEvent, TemplateSavedEvent } from "./types";
+import type { Integration, IntegrationStatus, PictureFile, PictureHooks, PicturePage, PictureQuery, ProposalViewEvent, TemplateSavedEvent } from "./types";
 import { EngineError } from "@/lib/utils/error-handler";
 import { frappeIntegration } from "./frappe";
 
@@ -22,10 +22,17 @@ export async function notifyTemplateSaved(event: TemplateSavedEvent): Promise<st
   return integrations.filter((_, i) => results[i].status === "rejected").map((integration) => integration.name);
 }
 
-/** Keeps a picture in the first connected app that can, and returns its address. */
-export async function storePicture(file: PictureFile): Promise<string> {
-  for (const { env, storePicture: store } of integrations) {
-    if (store && env.every((name) => name.endsWith("_URL") || process.env[name])) return store(file);
+/** The first connected app that can do this with pictures. */
+function forPictures<K extends keyof PictureHooks>(what: K): NonNullable<PictureHooks[K]> {
+  for (const integration of integrations) {
+    const hook = integration[what];
+    if (hook && integration.env.every((name) => name.endsWith("_URL") || process.env[name])) return hook;
   }
   throw new EngineError("No connected app can keep pictures", 503);
 }
+
+/** Keeps a picture and returns its public address. */
+export const storePicture = async (file: PictureFile): Promise<string> => forPictures("storePicture")(file);
+
+/** The pictures kept so far, a page at a time. */
+export const listPictures = async (query: PictureQuery): Promise<PicturePage> => forPictures("listPictures")(query);

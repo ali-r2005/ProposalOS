@@ -65,7 +65,26 @@ export interface PictureFile {
   bytes: Uint8Array<ArrayBuffer>;
 }
 
+export interface StoredPicture {
+  url: string;
+  label: string;
+}
+
+export interface PictureQuery {
+  /** Part of the name; empty for all. */
+  search: string;
+  start: number;
+}
+
+export interface PicturePage {
+  pictures: StoredPicture[];
+  /** Where the next page starts, null after the last. */
+  next: number | null;
+}
+
 export interface PictureHooks {
   /** Optional: keep the picture and return a public address. Throws when it failed. */
   storePicture?(file: PictureFile): Promise<string>;
+  /** Optional: the pictures it keeps, newest first. Throws when it failed. */
+  listPictures?(query: PictureQuery): Promise<PicturePage>;
 }

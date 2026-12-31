@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth/context";
-import { storePicture } from "@/lib/integrations/registry";
+import { pictureFileName } from "@/lib/integrations/picture-name";
+import { listPictures, storePicture } from "@/lib/integrations/registry";
 import { EngineError, toErrorResponse } from "@/lib/utils/error-handler";
 
 export const runtime = "nodejs";
@@ -19,17 +20,18 @@ function pictureType(bytes: Buffer): { type: string; extension: string } | null 
   return null;
 }
 
-/** A readable name that can't be guessed or clash with another file. */
-function fileName(original: string, extension: string): string {
-  const words = original
-    .replace(/\.[^.]*$/, "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50);
-  return `reco-${words || "image"}-${randomBytes(5).toString("hex")}.${extension}`;
+/** GET /api/pictures?search=&start= — the pictures kept so far, newest first:
+ *  `{ pictures: [{ url, label }], next }`. */
+export async function GET(request: Request) {
+  try {
+    requireAuth(request);
+    const query = new URL(request.url).searchParams;
+    const start = Math.max(0, Math.floor(Number(query.get("start")) || 0));
+    return NextResponse.json(await listPictures({ search: query.get("search") ?? "", start }));
+  } catch (error) {
+    const { message, status } = toErrorResponse(error);
+    return NextResponse.json({ error: message }, { status });
+  }
 }
 
 /** POST /api/pictures — keep a picture for the slides (form field `file`).
@@ -44,7 +46,7 @@ export async function POST(request: Request) {
     const bytes = Buffer.from(await file.arrayBuffer());
     const kind = pictureType(bytes);
     if (!kind) throw new EngineError("Only JPG, PNG and WebP pictures are accepted", 415);
-    const url = await storePicture({ name: fileName(file.name, kind.extension), type: kind.type, bytes: new Uint8Array(bytes) });
+    const url = await storePicture({ name: pictureFileName(file.name, randomBytes(5).toString("hex"), kind.extension), type: kind.type, bytes: new Uint8Array(bytes) });
     return NextResponse.json({ url });
   } catch (error) {
     const { message, status } = toErrorResponse(error);

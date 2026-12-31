@@ -1,5 +1,6 @@
 import type { Integration, IntegrationStatus } from "../types";
 import { frappeBaseUrl, frappeGet, FrappeHttpError } from "./client";
+import { listPicturesInCrm } from "./list-pictures";
 import { listTemplateInCrm } from "./list-template";
 import { storePictureInCrm } from "./store-picture";
 import { recordProposalView } from "./track-proposal";
@@ -13,6 +14,7 @@ export const frappeIntegration: Integration = {
   onProposalView: recordProposalView,
   onTemplateSaved: listTemplateInCrm,
   storePicture: storePictureInCrm,
+  listPictures: listPicturesInCrm,
   env: ["FRAPPE_CRM_URL", ...ENV],
 
   async check(): Promise<IntegrationStatus> {

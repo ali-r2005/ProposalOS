@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import PictureLibrary from "@/components/PictureLibrary";
 import { shrinkPicture } from "@/components/shrinkPicture";
 import { useLocale } from "@/components/LocaleProvider";
 import { http, toErrorMessage } from "@/lib/utils/http";
@@ -74,7 +75,7 @@ export function PictureDialog({ place, onClose }: { place: PicturePlace; onClose
         aria-modal="true"
         aria-label={t("picture.title")}
         tabIndex={-1}
-        className="w-full max-w-md rounded-2xl border border-[var(--app-border)] bg-[var(--app-panel)] p-6 outline-none"
+        className="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--app-border)] bg-[var(--app-panel)] p-6 outline-none"
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-semibold">{t("picture.title")}</h2>
@@ -101,7 +102,7 @@ export function PictureDialog({ place, onClose }: { place: PicturePlace; onClose
           {place.src && (
             // Grey shows a white logo as well as a dark one.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={place.src} alt="" className={`max-h-48 max-w-full rounded bg-gray-400/40 object-contain ${busy ? "opacity-40" : ""}`} />
+            <img src={place.src} alt="" className={`max-h-32 max-w-full rounded bg-gray-400/40 object-contain ${busy ? "opacity-40" : ""}`} />
           )}
           <span className="rounded-lg bg-[var(--app-accent)] px-4 py-2 font-semibold text-white">{busy ? t("picture.sending") : t("picture.upload")}</span>
           <span className="text-[var(--app-muted)]">{t("picture.drop")}</span>
@@ -131,6 +132,7 @@ export function PictureDialog({ place, onClose }: { place: PicturePlace; onClose
             )}
           </div>
         )}
+        <PictureLibrary disabled={busy} onChoose={(url) => finish(() => place.set(url))} />
         <p className="mt-4 text-xs text-[var(--app-muted)]">{t("picture.public")}</p>
       </div>
     </div>
