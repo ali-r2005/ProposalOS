@@ -43,6 +43,8 @@ export interface SourcedField extends FormField {
   from?: string;
   /** Instructions for Claude, for when the value is empty. */
   claude?: string;
+  /** Value a new proposal starts with. */
+  default?: string | number;
 }
 
 interface FieldInput {
@@ -53,6 +55,7 @@ interface FieldInput {
   placeholder?: string;
   from?: string;
   claude?: string;
+  default?: string | number;
   options?: Array<string | { label: string; value: string }>;
   max?: number;
   itemLabel?: string;
@@ -70,6 +73,8 @@ const field: z.ZodType<SourcedField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
       from: z.string().regex(SOURCE_PATH, "write the name of a source value, for example client or custom_destination").optional(),
       /** How Claude should write this value when nobody gave it. */
       claude: z.string().min(1).optional(),
+      /** Value a new proposal starts with, when the source has none. */
+      default: z.union([z.string().min(1), z.number()]).optional(),
       options: z.array(option).optional(),
       max: z.number().int().positive().optional(),
       itemLabel: z.string().optional(),
@@ -80,7 +85,8 @@ const field: z.ZodType<SourcedField, z.ZodTypeDef, FieldInput> = z.lazy(() =>
     .refine((f) => f.max === undefined || f.type.endsWith("-list") || f.type === "multi-select", "`max` only works on lists")
     .refine((f) => f.type !== "record-list" || Boolean(f.itemFields?.length), "a record-list needs `itemFields`")
     .refine((f) => !f.type.endsWith("select") || Boolean(f.options?.length), "a select needs `options`")
-    .refine((f) => !f.itemFields?.some((item: SourcedField) => item.from || item.claude), "`from` and `claude` go on the list itself, not on its `itemFields`")
+    .refine((f) => f.default === undefined || !(f.type.endsWith("-list") || f.type === "multi-select"), "`default` doesn't work on lists")
+    .refine((f) => !f.itemFields?.some((item: SourcedField) => item.from || item.claude || item.default !== undefined), "`from`, `claude` and `default` go on the list itself, not on its `itemFields`")
 );
 
 /** One text for every language, or one per language code. */
@@ -106,7 +112,7 @@ const slideBody = {
 const slide = z.object({ id: name, ...slideBody }).strict();
 const brandSlide = z.object(slideBody).strict();
 /** A ready-made slide taken from the brand. */
-const slideReference = z.object({ use: name }).strict();
+const slideReference = z.object({ use: name, when: name.optional() }).strict();
 
 /** A colour or a gradient. Goes into a stylesheet, so nothing that could end
  *  the line (; } <) or load a file gets through. */
@@ -118,6 +124,9 @@ const colour = z
     'write a colour such as "#1f1a6e", "rgb(…)" or "linear-gradient(…)", always in quotes (YAML drops what follows a #)'
   );
 const fontName = z.string().regex(/^[A-Za-z0-9]+( [A-Za-z0-9]+)*$/, "write the name of a Google font, for example Playfair Display");
+
+/** A font among the brand's assets. */
+const fontFile = z.string().regex(/^assets\/[\w/-]+\.(ttf|otf|woff2?)$/, "write a font file of the brand, for example assets/fonts/name.ttf");
 
 /** A brand written in the template itself: `colors.primary` is read as
  *  `var(--color-primary)`, the fonts as `var(--font-heading)` and `var(--font-body)`. */
@@ -152,6 +161,8 @@ export const brandDefinition = z
     name: z.string().min(1),
     /** Stylesheet URLs to load the fonts from. */
     fontUrls: z.array(z.string().url()).default([]),
+    /** Font files of the brand itself, for fonts no service has. */
+    fontFiles: z.array(z.object({ family: fontName, file: fontFile, weight: z.number().int().min(100).max(900).default(400) }).strict()).default([]),
     /** CSS variables, without the leading dashes. */
     tokens: z.record(z.string()),
     slides: z.record(brandSlide).default({}),
@@ -178,6 +189,7 @@ export function parseOwnBrand(raw: unknown): BrandDefinition {
   return {
     name: label ?? "Own brand",
     fontUrls: [...new Set([fonts.heading, fonts.body])].map(googleFontUrl),
+    fontFiles: [],
     tokens: {
       ...Object.fromEntries(Object.entries(colors).map(([key, value]) => [`color-${key}`, value])),
       "font-heading": `'${fonts.heading}', sans-serif`,
@@ -217,7 +229,7 @@ export function parseTemplate(raw: unknown, brand: BrandDefinition): TemplateDef
       if (!reference.success) return issues.push(...problems(`slide ${index + 1}`, reference.error));
       const shared = brand.slides[reference.data.use];
       if (!shared) return issues.push(`slide ${index + 1}: the brand has no slide "${reference.data.use}" (it has: ${Object.keys(brand.slides).join(", ") || "none"})`);
-      return slides.push({ id: reference.data.use, ...shared });
+      return slides.push({ id: reference.data.use, ...shared, ...(reference.data.when ? { when: reference.data.when } : {}) });
     }
     const id = (entry as { id?: unknown } | null)?.id;
     const parsed = slide.safeParse(entry);
@@ -233,6 +245,7 @@ export function parseTemplate(raw: unknown, brand: BrandDefinition): TemplateDef
     for (const f of s.form?.fields ?? []) {
       if (fields.has(f.key)) issues.push(`slide "${s.id}": the field "${f.key}" is already asked on another slide (just use {{${f.key}}} here)`);
       if (f.from && !result.data.source) issues.push(`slide "${s.id}": the field "${f.key}" has \`from\`, so the template needs a \`source\` (for example crm-deal)`);
+      if (f.default !== undefined && !result.data.source) issues.push(`slide "${s.id}": the field "${f.key}" has a \`default\`, so the template needs a \`source\` (for example crm-deal)`);
       fields.set(f.key, f);
     }
   }

@@ -18,7 +18,7 @@ function stepTitle(slide: SlideDefinition): string {
 function formSteps(slides: SlideDefinition[]): FormGroup[] {
   return slides.flatMap((slide) =>
     slide.form
-      ? [{ id: slide.id, title: stepTitle(slide), description: slide.form.description, fields: slide.form.fields.map(({ from: _from, claude, ...field }) => (claude ? { ...field, instructions: claude } : field)) }]
+      ? [{ id: slide.id, title: stepTitle(slide), description: slide.form.description, fields: slide.form.fields.map(({ from: _from, default: _default, claude, ...field }) => (claude ? { ...field, instructions: claude } : field)) }]
       : []
   );
 }
@@ -30,6 +30,7 @@ function prefill(definition: TemplateDefinition): InlineTemplate["prefill"] {
   return {
     source: definition.source,
     values: Object.fromEntries(fields.flatMap((field) => (field.from ? [[field.key, field.from]] : []))),
+    defaults: Object.fromEntries(fields.flatMap((field) => (field.default === undefined ? [] : [[field.key, field.default]]))),
   };
 }
 
@@ -52,8 +53,11 @@ function dictionaries(definition: TemplateDefinition): Record<string, I18nDictio
 
 function tokensCss(brand: BrandDefinition): string {
   const imports = brand.fontUrls.map((url) => `@import url("${url}");`);
+  const fonts = brand.fontFiles.map(
+    ({ family, file, weight }) => `@font-face { font-family: "${family}"; src: url("${file}"); font-weight: ${weight}; font-display: block; }`
+  );
   const variables = Object.entries(brand.tokens).map(([token, value]) => `  --${token}: ${value};`);
-  return [...imports, ":root {", ...variables, "}"].join("\n");
+  return [...imports, ...fonts, ":root {", ...variables, "}"].join("\n");
 }
 
 /**

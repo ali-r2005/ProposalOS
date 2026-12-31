@@ -26,10 +26,13 @@ export function wrapPresentation(
   slides: RenderedSlide[],
   lang: string = template.manifest.lang
 ): string {
+  // A slide shows its number with the CSS counter `slide`. Set on each one, so
+  // it stays right when the others are hidden (presenting).
+  const numbered = (index: number) => (template.inline ? ` style="counter-reset: slide ${index + 1}"` : "");
   const body = slides
     .map(
-      (slide) =>
-        `<section class="slide-wrapper" data-section="${slide.sectionId}" data-component="${slide.component}">\n${slide.html}\n</section>`
+      (slide, index) =>
+        `<section class="slide-wrapper" data-section="${slide.sectionId}" data-component="${slide.component}"${numbered(index)}>\n${slide.html}\n</section>`
     )
     .join("\n");
 

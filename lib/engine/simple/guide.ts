@@ -51,7 +51,7 @@ slides:
             - { key: activity-name, label: Name }
             - { key: images, label: Photos, type: image-list }
     html: ...
-  - { use: contact-details }    # a ready-made slide, only with a ready-made brand that has it
+  - { use: contact-details }    # a ready-made slide, only with a ready-made brand that has it (can also take when:)
 
 ## The brand
 - You are free to use any colours and any Google Fonts. Write them once under \`brand\`; the names are yours (lowercase, dashes). \`primary\` is then read as var(--color-primary), the fonts as var(--font-heading) and var(--font-body). A value is a hex colour, rgb(…), hsl(…) or a linear-gradient(…), always in quotes (use a gradient with style="background: var(--color-…)").
@@ -65,6 +65,7 @@ slides:
 ## Where a value comes from
 - \`from: <name>\`: the CRM deal. Use only the names listed below. Prefer this.
 - \`claude: <instructions>\`: written by Claude for each proposal when the CRM has nothing. Say the tone and the maximum length.
+- \`default: <value>\`: what a new proposal starts with (needs a \`source\`).
 - Neither: a person types it. Keep these few.
 - Never invent prices, contact details or legal text. Ask the person.
 - Slides are read by the client. Never show internal information: scores, VIP or suspicious flags, budget estimates, follow-up notes, statuses, tokens, or another person's private contact details.
@@ -83,6 +84,7 @@ slides:
 - One root element exactly as above: class "slide relative w-[1920px] h-[1080px] overflow-hidden …".
 - Tailwind classes; place blocks with "absolute" and left/top/width/height in pixels in \`style\`.
 - Colours by their name: text-[var(--color-primary)], bg-[var(--color-surface)]. No hex colours in slides, <style>, <script>, <link> or onclick.
+- Slide number: <span class="after:content-[counter(slide,decimal-leading-zero)]"></span>.
 - Icons: <i class="ti ti-map-pin"></i> (Tabler icons). Pictures of a ready-made brand: assets/<file>, from the list below.
 - A photo may be missing: {{#if photo}}<img src="{{photo}}" alt="" class="… object-cover">{{/if}}, with a design that still works without it.
 - Keep 80px free at the edges. Body text 24px or more, titles 56px or more. Give each text block a width, and room for a text twice as long as the sample.

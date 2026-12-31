@@ -25,8 +25,8 @@ export interface InlineTemplate {
   /** Slide HTML by component id. */
   components: Record<string, string>;
   forms: FormGroup[];
-  /** The shared source, and form key -> path in its data. */
-  prefill?: { source: string; values: Record<string, string> };
+  /** The shared source, form key -> path in its data, and starting values. */
+  prefill?: { source: string; values: Record<string, string>; defaults: Record<string, string | number> };
   guide?: string;
   /** Example form values, for the preview. */
   sample: Record<string, unknown>;

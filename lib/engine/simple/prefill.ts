@@ -48,7 +48,7 @@ export function prefillPlugin(template: LoadedTemplate): Plugin | null {
     async execute(context) {
       const source = await loadProvider(template, prefill.source);
       const data = await source.execute(context);
-      const values: Record<string, unknown> = { ...(data.keep as Record<string, unknown> | undefined) };
+      const values: Record<string, unknown> = { ...prefill.defaults, ...(data.keep as Record<string, unknown> | undefined) };
       for (const [key, from] of Object.entries(prefill.values)) {
         const value = fit(readPath(data, from), listKeys.has(key));
         if (!isEmpty(value)) values[key] = value;

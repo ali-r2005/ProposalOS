@@ -19,9 +19,10 @@ import { existsSync, watch, promises as fs } from "node:fs";
 import { fileURLToPath } from "node:url";
 import Handlebars from "handlebars";
 import { parse as parseYaml } from "yaml";
-import { wrapPresentation } from "../lib/engine/renderer/theme-loader.ts";
-import { render } from "../lib/engine/renderer/handlebars-engine.ts";
-import { dictionaryFor, dictionaryKeys, loadDictionaries, templateLanguages } from "../lib/engine/i18n/language.ts";
+// Loaded once the hooks of engine-imports.mjs are in place: they use `@/`.
+const { wrapPresentation } = await import("../lib/engine/renderer/theme-loader.ts");
+const { render } = await import("../lib/engine/renderer/handlebars-engine.ts");
+const { dictionaryFor, dictionaryKeys, loadDictionaries, templateLanguages } = await import("../lib/engine/i18n/language.ts");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TEMPLATES = path.join(ROOT, "templates");
