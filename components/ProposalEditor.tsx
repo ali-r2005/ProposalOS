@@ -429,7 +429,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       if (form) {
         const editing = enableSlideMarkEditing(doc, {
           accent: accent || "currentColor",
-          hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal"), picture: t("edit.slidePicture") },
+          hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal"), picture: t("edit.slidePicture"), resize: t("picture.dragCorner") },
           values: () => latest.current ?? {},
           source: (path) => read(sourceRef.current, path),
           onEdit: updateOnSlide,
@@ -581,6 +581,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
               onRedo={() => travel("redo")}
               onBold={() => marks.current?.toggleBold()}
               onChangePicture={() => marks.current?.changePicture()}
+              onToggleWhole={() => marks.current?.toggleWhole()}
               onResize={(direction) => marks.current?.resize(direction)}
               onRestore={() => marks.current?.restore()}
             />

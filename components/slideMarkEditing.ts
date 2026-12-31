@@ -1,5 +1,6 @@
 import { IMAGES_KEY } from "@/lib/forms/slide-pictures";
-import { nextSize, PICTURE_SIZES, SIZES_KEY, sizeOf, TEXT_SIZES } from "@/lib/forms/text-size";
+import { createPictureHandles, wholeSize } from "@/components/pictureHandles";
+import { atMost, nextSize, PICTURE_SIZES, SIZES_KEY, sizeOf, TEXT_SIZES, within } from "@/lib/forms/text-size";
 
 /**
  * Typing on the slides of a single-file template, on the Edit page.
@@ -10,7 +11,7 @@ import { nextSize, PICTURE_SIZES, SIZES_KEY, sizeOf, TEXT_SIZES } from "@/lib/fo
  * form instead: clicking it asks the editor to show its field.
  *
  * Pictures are marked with `data-edit-img`. A click selects one for the toolbar,
- * which resizes it or opens the window that changes it; so does a double click.
+ * which resizes it (as do the corners of the box around it) or opens the window that changes it; so does a double click.
  * An empty place opens the window at once.
  *
  * The slides follow the values: whatever changes them (typing in the form, undo)
@@ -24,6 +25,9 @@ export interface SlideTypingState {
   bold: "on" | "off" | "fixed";
   /** 1 is the size of the design. */
   size: number;
+  /** The size at which a picture cut by its frame is seen whole; null for any
+   *  other. */
+  whole: number | null;
   /** Is there another wording, or size, to go back to? */
   canRestore: boolean;
 }
@@ -34,6 +38,8 @@ export interface SlideMarkEditing {
   toggleBold: () => void;
   /** One step bigger (1) or smaller (-1). */
   resize: (direction: 1 | -1) => void;
+  /** The chosen picture whole in its frame, or filling it again. */
+  toggleWhole: () => void;
   /** Open the window for the chosen picture. */
   changePicture: () => void;
   /** Paste on the chosen picture. */
@@ -60,7 +66,7 @@ export interface SlidePicture {
 
 export interface SlideMarkHandlers {
   accent: string;
-  hints: { edit: string; reveal: string; picture: string };
+  hints: { edit: string; reveal: string; picture: string; resize: string };
   /** The proposal's values as they are now, saved or not. */
   values: () => Record<string, unknown>;
   /** What the record the proposal was made from says at `path`, if known. */
@@ -92,8 +98,7 @@ const style = (accent: string) => `
 [data-edit][contenteditable]:focus { outline: 2px solid ${accent}; }
 [data-edit][contenteditable]:empty::before { content: "…"; opacity: .5; }
 html[data-over-picture] * { cursor: pointer !important; }
-[data-edit-img][data-chosen] { outline: 6px solid ${accent} !important; outline-offset: -6px; }
-[data-edit-img][data-over] { outline: 6px solid ${accent}; outline-offset: -6px; }
+[data-edit-img][data-over]:not([data-chosen]) { outline: 6px solid ${accent}; outline-offset: -6px; }
 [data-edit][data-edit-reveal] { cursor: pointer; }
 [data-edit][data-edit-reveal]:hover { outline: 2px dotted color-mix(in srgb, ${accent} 45%, transparent); outline-offset: 4px; }
 `;
@@ -213,6 +218,47 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     picture = image;
     picture?.setAttribute("data-chosen", "");
     report();
+    placeHandles();
+  }
+
+  /** The size of the chosen picture while its corner is dragged. */
+  let dragged: number | null = null;
+  const pictureSize = (mark: string): number =>
+    dragged !== null && mark === picture?.dataset.editImg ? dragged : sizeOf(handlers.values(), mark, PICTURE_SIZES);
+
+  const handles = createPictureHandles(doc, handlers.accent, {
+    title: handlers.hints.resize,
+    onDrag(size) {
+      dragged = within(size, PICTURE_SIZES);
+      refresh();
+    },
+    onDrop(size) {
+      dragged = null;
+      if (size === null) refresh();
+      else keepSize(within(size, PICTURE_SIZES));
+    },
+  });
+  const placeHandles = (): void => handles.place(picture, pictureSize(picture?.dataset.editImg ?? ""));
+
+  /** Keep a size for the text being typed on, or the chosen picture. */
+  function keepSize(size: number): void {
+    const target = chosen();
+    if (!target) return;
+    if (size !== sizeOf(handlers.values(), target.mark, target.limits)) {
+      handlers.onEdit([[SIZES_KEY, target.mark], size === 1 ? undefined : size]);
+    }
+    refresh(true);
+  }
+
+  /** Rounded down, so that nothing is cut. */
+  function wholeOf(image: HTMLImageElement): number | null {
+    const size = wholeSize(image);
+    return size === null ? null : atMost(size, PICTURE_SIZES);
+  }
+
+  function toggleWhole(): void {
+    const whole = picture && wholeOf(picture);
+    if (picture && whole !== null) keepSize(pictureSize(picture.dataset.editImg ?? "") <= whole ? 1 : whole);
   }
 
   /** What the toolbar works on. */
@@ -246,7 +292,8 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     handlers.onTyping({
       isPicture,
       bold: isPicture ? "fixed" : boldState(),
-      size: sizeOf(handlers.values(), mark, limits),
+      size: isPicture ? pictureSize(mark) : sizeOf(handlers.values(), mark, limits),
+      whole: isPicture && picture ? wholeOf(picture) : null,
       canRestore: restoring(target).length > 0,
     });
   }
@@ -255,11 +302,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     typedOn()?.commit();
     const target = chosen();
     if (!target) return;
-    const size = sizeOf(handlers.values(), target.mark, target.limits);
-    const next = nextSize(size, direction, target.limits);
-    if (next === size) return;
-    handlers.onEdit([[SIZES_KEY, target.mark], next === 1 ? undefined : next]);
-    refresh(true);
+    keepSize(nextSize(sizeOf(handlers.values(), target.mark, target.limits), direction, target.limits));
   }
 
   function restore(): void {
@@ -277,10 +320,15 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
   function showPicture(image: HTMLImageElement): boolean {
     if (image.dataset.editMissing === "1") return false;
     const path = pathOf(image);
-    const size = sizeOf(handlers.values(), image.dataset.editImg ?? "", PICTURE_SIZES);
+    const size = pictureSize(image.dataset.editImg ?? "");
     const isResized = Number(image.dataset.pictureSize ?? 1) !== size;
-    if (size === 1) delete image.dataset.pictureSize;
-    else image.dataset.pictureSize = String(size);
+    if (size === 1) {
+      delete image.dataset.pictureSize;
+      image.style.removeProperty("--picture-size");
+    } else {
+      image.dataset.pictureSize = String(size);
+      image.style.setProperty("--picture-size", String(size));
+    }
     const value = read(handlers.values(), path);
     const own = image.dataset.editFallback ?? (path[0] === IMAGES_KEY ? path[1] : undefined);
     const next = typeof value === "string" && value ? value : own;
@@ -316,6 +364,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     });
     const pictures = [...doc.querySelectorAll<HTMLImageElement>("img[data-edit-img]")].filter(showPicture);
     report();
+    placeHandles();
     const moved = [...changed.map(({ element }) => element), ...pictures];
     if (!revert || moved.length === 0) return;
     const height = doc.defaultView?.innerHeight ?? 0;
@@ -503,6 +552,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
   doc.addEventListener(
     "click",
     (event) => {
+      if (handles.owns(event.target)) return;
       const image = endsTyping ? null : pictureUnder(event);
       choose(image?.dataset.editMissing === "1" ? null : image);
       if (!image) return;
@@ -512,6 +562,14 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     },
     { capture: true, signal }
   );
+  // The box follows its picture: another one has another shape.
+  const follow = (): void => {
+    if (!picture) return;
+    report();
+    placeHandles();
+  };
+  doc.addEventListener("load", follow, { capture: true, signal });
+  doc.defaultView?.addEventListener("resize", follow, { signal });
   // A text being typed on keeps the texts, and leaves pictures to this.
   doc.addEventListener("paste", (event) => paste(event.clipboardData), { signal });
   doc.addEventListener("dblclick", () => picture && open(picture), { signal });
@@ -546,6 +604,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     toggleBold,
     resize,
     restore,
+    toggleWhole,
     changePicture: () => picture && open(picture),
     paste,
     refresh,
@@ -553,6 +612,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       typedOn()?.commit();
       pointAt(null);
       choose(null);
+      handles.remove();
       stop.abort();
     },
   };

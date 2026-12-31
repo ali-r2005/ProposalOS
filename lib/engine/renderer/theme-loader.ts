@@ -44,7 +44,7 @@ export function wrapPresentation(
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
 <style>
 ${template.tokensCss}
-${template.inline ? `${pictureSizeCss()}\n` : ""}body { margin: 0; background: #333; overflow-x: hidden; }
+${template.inline ? `${pictureSizeCss(usedSizes(body))}\n` : ""}body { margin: 0; background: #333; overflow-x: hidden; }
 
 /* Slides are authored at a fixed pixel size (--slide-w x --slide-h). On screen
    they are scaled down to fit the viewport width, so narrow screens never need
@@ -119,6 +119,11 @@ ${body}
 </script>
 </body>
 </html>`;
+}
+
+/** The sizes given to the pictures of the slides (`data-picture-size`). */
+function usedSizes(html: string): number[] {
+  return [...new Set([...html.matchAll(/ data-picture-size="([\d.]+)"/g)].map(([, size]) => Number(size)))];
 }
 
 function escapeHtml(value: string): string {

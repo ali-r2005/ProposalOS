@@ -10,6 +10,7 @@ const ICON = {
   smaller: "M5 12h14",
   bigger: "M12 5v14 M5 12h14",
   restore: "M4 4v6h6 M4.5 14a8 8 0 1 0 1.2-6.5L4 10 M12 8v4l3 2",
+  whole: "M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5 M8 10h8v4H8z",
   picture: "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h.01",
   bold: "M7 4h6a4 4 0 0 1 0 8H7z M7 12h7a4 4 0 0 1 0 8H7z",
 };
@@ -56,6 +57,7 @@ export default function SlideToolbar(props: {
   onRedo: () => void;
   onBold: () => void;
   onChangePicture: () => void;
+  onToggleWhole: () => void;
   onResize: (direction: 1 | -1) => void;
   onRestore: () => void;
 }) {
@@ -64,6 +66,7 @@ export default function SlideToolbar(props: {
   const size = props.typing?.size;
   const isPicture = props.typing?.isPicture === true;
   const limits = isPicture ? PICTURE_SIZES : TEXT_SIZES;
+  const whole = props.typing?.whole ?? null;
   const separator = <span className="mx-1 h-5 w-px shrink-0 bg-[var(--app-border)]" />;
   const hint = !props.typing ? "edit.hint.click" : isPicture ? "edit.hint.picture" : bold === "fixed" ? "edit.hint.fixed" : "edit.hint.select";
   return (
@@ -88,6 +91,16 @@ export default function SlideToolbar(props: {
         {t("edit.size")} {Math.round((size ?? 1) * 100)}%
       </span>
       <ToolButton icon="bigger" title={t(isPicture ? "picture.bigger" : "edit.bigger")} disabled={!size || size >= limits.max} onClick={() => props.onResize(1)} />
+      {whole !== null && (
+        <ToolButton
+          icon="whole"
+          label={t("picture.whole")}
+          title={t("picture.wholeHint")}
+          disabled={whole === 1}
+          pressed={whole < 1 && size !== undefined && size <= whole}
+          onClick={props.onToggleWhole}
+        />
+      )}
       {separator}
       <ToolButton icon="restore" label={t(isPicture ? "picture.restore" : "edit.restore")} title={t(isPicture ? "picture.restoreHint" : "edit.restoreHint")} disabled={!props.typing?.canRestore} onClick={props.onRestore} />
       <span className="ml-3 min-w-0 truncate text-sm text-[var(--app-muted)]">{t(hint)}</span>
