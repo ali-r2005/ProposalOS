@@ -1,7 +1,8 @@
 import Handlebars from "handlebars";
 import { boldHtml } from "@/lib/engine/renderer/handlebars-engine";
 import type { BusinessContext, FormField, LoadedTemplate } from "@/lib/engine/types";
-import { PICTURE_SIZES, SIZES_KEY, sizeOf, TEXT_SIZES } from "@/lib/forms/text-size";
+import { MOVES_KEY, placementAttributes, placementOf } from "@/lib/forms/picture-place";
+import { SIZES_KEY, sizeOf, TEXT_SIZES } from "@/lib/forms/text-size";
 import { IMAGES_KEY } from "@/lib/forms/slide-pictures";
 import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
 
@@ -68,10 +69,9 @@ Handlebars.registerHelper("textSize", (...args: unknown[]) => {
   return size === 1 ? "" : new Handlebars.SafeString(` style="font-size: ${size}em"`);
 });
 /** The same for a picture; the document's styles say what each size does. */
-Handlebars.registerHelper("pictureSize", (...args: unknown[]) => {
+Handlebars.registerHelper("picturePlace", (...args: unknown[]) => {
   const { data } = args.pop() as Handlebars.HelperOptions;
-  const size = sizeOf(data?.root as Record<string, unknown> | undefined, args.join(""), PICTURE_SIZES);
-  return size === 1 ? "" : new Handlebars.SafeString(`data-picture-size="${size}" `);
+  return new Handlebars.SafeString(placementAttributes(placementOf(data?.root as Record<string, unknown> | undefined, args.join(""))));
 });
 const fragment = (source: string): hbs.AST.Statement[] => Handlebars.parse(source).body;
 const isPath = (node: hbs.AST.Node): node is hbs.AST.PathExpression => node.type === "PathExpression";
@@ -332,8 +332,8 @@ class SlideTexts {
         path = source.path;
         mark = `data-edit-img="${path}"${source.fallback ? ` data-edit-fallback="${source.fallback}"` : ""} `;
       }
-      // What stands in for a missing picture isn't the one that was resized.
-      const size = (closed && scope.missing !== undefined) || !this.isResized(path) ? "" : sizeCall(path, scope.loops, "pictureSize");
+      // What stands in for a missing picture isn't the one that was resized or moved.
+      const size = (closed && scope.missing !== undefined) || !this.isResized(path) ? "" : sizeCall(path, scope.loops, "picturePlace");
       if (!this.editable && shown === address && !size) continue;
       out.push(this.content(node, html.slice(done, match.index) + space));
       if (this.editable || size) out.push(...fragment((this.editable ? writePath(mark, scope.loops) : "") + size));
@@ -471,7 +471,7 @@ export function renderSlideTexts(
   const lang = String(data[LANG_KEY] ?? "");
   const changed = changedTexts(data, lang, slide);
   const { [I18N_KEY]: ownTexts, ...values } = data;
-  const resized = Object.keys((data[SIZES_KEY] as Record<string, unknown> | undefined) ?? {});
+  const resized = [SIZES_KEY, MOVES_KEY].flatMap((key) => Object.keys((data[key] as Record<string, unknown> | undefined) ?? {}));
   const images = textValues(data[IMAGES_KEY]);
   const isChanged = [resized, Object.keys(changed), Object.keys(images)].some((list) => list.length > 0);
   if (!editable && !isChanged && !JSON.stringify(values).includes("**")) return null;

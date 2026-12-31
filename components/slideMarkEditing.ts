@@ -1,5 +1,6 @@
 import { IMAGES_KEY } from "@/lib/forms/slide-pictures";
-import { createPictureHandles, wholeSize } from "@/components/pictureHandles";
+import { createPictureHandles, settled, takePicture, wholeSize } from "@/components/pictureHandles";
+import { moveAttribute, MOVES_KEY, placementOf, type PicturePlacement } from "@/lib/forms/picture-place";
 import { atMost, nextSize, PICTURE_SIZES, SIZES_KEY, sizeOf, TEXT_SIZES, within } from "@/lib/forms/text-size";
 
 /**
@@ -10,7 +11,7 @@ import { atMost, nextSize, PICTURE_SIZES, SIZES_KEY, sizeOf, TEXT_SIZES, within 
  * as saved. One the template reshapes (a date written out) is changed in the
  * form instead: clicking it asks the editor to show its field.
  *
- * Pictures are marked with `data-edit-img`. A click selects one for the toolbar,
+ * Pictures are marked with `data-edit-img` and moved by dragging them. A click selects one for the toolbar,
  * which resizes it (as do the corners of the box around it) or opens the window that changes it; so does a double click.
  * An empty place opens the window at once.
  *
@@ -42,6 +43,11 @@ export interface SlideMarkEditing {
   toggleWhole: () => void;
   /** Open the window for the chosen picture. */
   changePicture: () => void;
+  /** Is a picture being moved or resized? The slides must then stay. */
+  isDragging: () => boolean;
+  /** The chosen picture, to choose it again on slides loaded anew. */
+  chosenPicture: () => ChosenPicture | null;
+  chooseAgain: (chosen: ChosenPicture) => void;
   /** Paste on the chosen picture. */
   paste: (data: DataTransfer | null) => void;
   /** Back to the wording of the template, or of the record, and to the size of
@@ -56,6 +62,12 @@ export interface SlideMarkEditing {
 
 /** A new value for a path; undefined takes the template's own again. */
 export type SlideEdit = [path: string[], value: unknown];
+
+/** The same picture can be on several slides. */
+export interface ChosenPicture {
+  mark: string;
+  index: number;
+}
 
 /** A picture that was clicked. */
 export interface SlidePicture {
@@ -74,6 +86,8 @@ export interface SlideMarkHandlers {
   /** Several edits are one step of the history. */
   onEdit: (...edits: SlideEdit[]) => void;
   onReveal: (key: string) => void;
+  /** A picture was dragged but fills its frame exactly that way. */
+  onStuck: () => void;
   onPicture: (picture: SlidePicture) => void;
   /** Something was pasted, on the chosen picture if there is one. */
   onPaste: (data: DataTransfer | null, picture: SlidePicture | null) => void;
@@ -83,6 +97,10 @@ export interface SlideMarkHandlers {
   onTyping: (state: SlideTypingState | null) => void;
 }
 
+/** In pixels: less is a click. */
+const MOVE_DISTANCE = 4;
+/** Dragged that far without moving, a picture needs an explanation. */
+const STUCK_DISTANCE = 20;
 const STYLE_ID = "proposalos-slide-mark-editing";
 /** Texts that belong to the template: any of them can be reworded. */
 const TEXTS_KEY = "_texts";
@@ -97,7 +115,9 @@ const style = (accent: string) => `
 [data-edit][contenteditable]:hover { outline-color: color-mix(in srgb, ${accent} 65%, transparent); }
 [data-edit][contenteditable]:focus { outline: 2px solid ${accent}; }
 [data-edit][contenteditable]:empty::before { content: "…"; opacity: .5; }
-html[data-over-picture] * { cursor: pointer !important; }
+html[data-over-picture] * { cursor: move !important; }
+html[data-over-picture="missing"] * { cursor: pointer !important; }
+html[data-moving] * { cursor: grabbing !important; }
 [data-edit-img][data-over]:not([data-chosen]) { outline: 6px solid ${accent}; outline-offset: -6px; }
 [data-edit][data-edit-reveal] { cursor: pointer; }
 [data-edit][data-edit-reveal]:hover { outline: 2px dotted color-mix(in srgb, ${accent} 45%, transparent); outline-offset: 4px; }
@@ -221,15 +241,17 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     placeHandles();
   }
 
-  /** The size of the chosen picture while its corner is dragged. */
-  let dragged: number | null = null;
-  const pictureSize = (mark: string): number =>
-    dragged !== null && mark === picture?.dataset.editImg ? dragged : sizeOf(handlers.values(), mark, PICTURE_SIZES);
+  /** Where the chosen picture is while it, or its corner, is dragged. */
+  let dragged: PicturePlacement | null = null;
+  const placeOf = (mark: string): PicturePlacement =>
+    dragged !== null && mark === picture?.dataset.editImg ? dragged : placementOf(handlers.values(), mark);
+  const markOf = (image: HTMLImageElement | null): string => image?.dataset.editImg ?? "";
 
   const handles = createPictureHandles(doc, handlers.accent, {
     title: handlers.hints.resize,
     onDrag(size) {
-      dragged = within(size, PICTURE_SIZES);
+      if (!picture) return;
+      dragged = settled(picture, { ...placementOf(handlers.values(), markOf(picture)), size: within(size, PICTURE_SIZES) });
       refresh();
     },
     onDrop(size) {
@@ -238,12 +260,24 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       else keepSize(within(size, PICTURE_SIZES));
     },
   });
-  const placeHandles = (): void => handles.place(picture, pictureSize(picture?.dataset.editImg ?? ""));
+  const placeHandles = (): void => handles.place(picture, placeOf(markOf(picture)));
+
+  function keepPlace(image: HTMLImageElement, place: PicturePlacement): void {
+    const mark = markOf(image);
+    const before = placementOf(handlers.values(), mark);
+    const { size, x, y } = settled(image, place);
+    const edits: SlideEdit[] = [];
+    if (size !== before.size) edits.push([[SIZES_KEY, mark], size === 1 ? undefined : size]);
+    if (x !== before.x || y !== before.y) edits.push([[MOVES_KEY, mark], x === 0 && y === 0 ? undefined : { x, y }]);
+    if (edits.length > 0) handlers.onEdit(...edits);
+    refresh(true);
+  }
 
   /** Keep a size for the text being typed on, or the chosen picture. */
   function keepSize(size: number): void {
     const target = chosen();
     if (!target) return;
+    if (target.isPicture && picture) return keepPlace(picture, { ...placementOf(handlers.values(), target.mark), size });
     if (size !== sizeOf(handlers.values(), target.mark, target.limits)) {
       handlers.onEdit([[SIZES_KEY, target.mark], size === 1 ? undefined : size]);
     }
@@ -258,7 +292,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
 
   function toggleWhole(): void {
     const whole = picture && wholeOf(picture);
-    if (picture && whole !== null) keepSize(pictureSize(picture.dataset.editImg ?? "") <= whole ? 1 : whole);
+    if (picture && whole !== null) keepSize(placeOf(markOf(picture)).size <= whole ? 1 : whole);
   }
 
   /** What the toolbar works on. */
@@ -281,7 +315,9 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     const ofTemplate = path[0] === TEXTS_KEY || path[0] === IMAGES_KEY;
     const own = ofTemplate ? undefined : handlers.source(path);
     if (ofTemplate ? current !== undefined : isText(own) && own !== "" && own !== current) edits.push([path, own]);
-    if (sizeOf(handlers.values(), mark, PICTURE_SIZES) !== 1) edits.push([[SIZES_KEY, mark], undefined]);
+    const { size, x, y } = placementOf(handlers.values(), mark);
+    if (size !== 1) edits.push([[SIZES_KEY, mark], undefined]);
+    if (x !== 0 || y !== 0) edits.push([[MOVES_KEY, mark], undefined]);
     return edits;
   }
 
@@ -292,7 +328,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     handlers.onTyping({
       isPicture,
       bold: isPicture ? "fixed" : boldState(),
-      size: isPicture ? pictureSize(mark) : sizeOf(handlers.values(), mark, limits),
+      size: isPicture ? placeOf(mark).size : sizeOf(handlers.values(), mark, limits),
       whole: isPicture && picture ? wholeOf(picture) : null,
       canRestore: restoring(target).length > 0,
     });
@@ -320,19 +356,21 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
   function showPicture(image: HTMLImageElement): boolean {
     if (image.dataset.editMissing === "1") return false;
     const path = pathOf(image);
-    const size = pictureSize(image.dataset.editImg ?? "");
-    const isResized = Number(image.dataset.pictureSize ?? 1) !== size;
-    if (size === 1) {
-      delete image.dataset.pictureSize;
-      image.style.removeProperty("--picture-size");
-    } else {
-      image.dataset.pictureSize = String(size);
-      image.style.setProperty("--picture-size", String(size));
-    }
+    const place = placeOf(markOf(image));
+    const size = place.size === 1 ? undefined : String(place.size);
+    const move = moveAttribute(place) ?? undefined;
+    const isPlacedAnew = image.dataset.pictureSize !== size || image.dataset.pictureMove !== move;
+    if (size === undefined) delete image.dataset.pictureSize;
+    else image.dataset.pictureSize = size;
+    if (move === undefined) delete image.dataset.pictureMove;
+    else image.dataset.pictureMove = move;
+    image.style.setProperty("--picture-size", String(place.size));
+    image.style.setProperty("--picture-dx", String(place.x));
+    image.style.setProperty("--picture-dy", String(place.y));
     const value = read(handlers.values(), path);
     const own = image.dataset.editFallback ?? (path[0] === IMAGES_KEY ? path[1] : undefined);
     const next = typeof value === "string" && value ? value : own;
-    if (next === undefined || image.getAttribute("src") === next) return isResized;
+    if (next === undefined || image.getAttribute("src") === next) return isPlacedAnew;
     image.setAttribute("src", next);
     return true;
   }
@@ -353,7 +391,8 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     over?.removeAttribute("data-over");
     over = image;
     over?.setAttribute("data-over", "");
-    doc.documentElement.toggleAttribute("data-over-picture", image !== null);
+    if (image) doc.documentElement.setAttribute("data-over-picture", image.dataset.editMissing === "1" ? "missing" : "");
+    else doc.documentElement.removeAttribute("data-over-picture");
     doc.documentElement.title = image ? handlers.hints.picture : "";
   }
 
@@ -363,6 +402,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       return ((revert || text !== typedOn()) && text.show()) || resized;
     });
     const pictures = [...doc.querySelectorAll<HTMLImageElement>("img[data-edit-img]")].filter(showPicture);
+    (doc.defaultView as (Window & { placePictures?: () => void }) | null)?.placePictures?.();
     report();
     placeHandles();
     const moved = [...changed.map(({ element }) => element), ...pictures];
@@ -547,12 +587,18 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
   /** A click away from a text being typed on only ends the typing. */
   let endsTyping = false;
   doc.addEventListener("mousedown", () => void (endsTyping = typedOn() !== undefined), { capture: true, signal });
-  doc.addEventListener("mousemove", (event) => pointAt(typedOn() ? null : pictureUnder(event)), { signal });
+  doc.addEventListener("mousemove", (event) => press?.move || pointAt(typedOn() ? null : pictureUnder(event)), { signal });
   doc.documentElement.addEventListener("mouseleave", () => pointAt(null), { signal });
   doc.addEventListener(
     "click",
     (event) => {
       if (handles.owns(event.target)) return;
+      if (hasMoved) {
+        hasMoved = false;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const image = endsTyping ? null : pictureUnder(event);
       choose(image?.dataset.editMissing === "1" ? null : image);
       if (!image) return;
@@ -562,6 +608,60 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     },
     { capture: true, signal }
   );
+  /** The picture under the pressed pointer, moved once it goes far enough. */
+  let press: { image: HTMLImageElement; x: number; y: number; move?: ReturnType<typeof takePicture> } | null = null;
+  /** The click that ends a move means nothing more. */
+  let hasMoved = false;
+  const root = doc.documentElement;
+
+  function endMove(event: PointerEvent | null): void {
+    const { image, move, x, y } = press ?? {};
+    press = null;
+    if (!image || !move) return;
+    root.removeAttribute("data-moving");
+    const place = dragged;
+    dragged = null;
+    if (!event || !place) return refresh();
+    const before = placementOf(handlers.values(), markOf(image));
+    const isFar = Math.hypot(event.clientX - (x ?? 0), event.clientY - (y ?? 0)) > STUCK_DISTANCE;
+    if (isFar && place.x === before.x && place.y === before.y) handlers.onStuck();
+    keepPlace(image, place);
+  }
+
+  doc.addEventListener(
+    "pointerdown",
+    (event) => {
+      hasMoved = false;
+      const image = event.button === 0 && !handles.owns(event.target) ? pictureUnder(event) : null;
+      press = image && image.dataset.editMissing !== "1" ? { image, x: event.clientX, y: event.clientY } : null;
+    },
+    { capture: true, signal }
+  );
+  doc.addEventListener(
+    "pointermove",
+    (event) => {
+      if (!press) return;
+      const [dx, dy] = [event.clientX - press.x, event.clientY - press.y];
+      if (!press.move) {
+        if (Math.hypot(dx, dy) < MOVE_DISTANCE) return;
+        choose(press.image);
+        press.move = takePicture(press.image, placeOf(markOf(press.image)));
+        hasMoved = true;
+        // The pointer can leave the slides and come back.
+        root.setPointerCapture(event.pointerId);
+        root.setAttribute("data-moving", "");
+      }
+      dragged = press.move(dx, dy);
+      refresh();
+    },
+    { signal }
+  );
+  doc.addEventListener("pointerup", endMove, { signal });
+  doc.addEventListener("pointercancel", () => endMove(null), { signal });
+  // Not the browser's own dragging, of the image or of a selection.
+  for (const type of ["dragstart", "selectstart"]) {
+    doc.addEventListener(type, (event) => press && event.preventDefault(), { capture: true, signal });
+  }
   // The box follows its picture: another one has another shape.
   const follow = (): void => {
     if (!picture) return;
@@ -582,7 +682,10 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
         event.preventDefault();
         if (shortcut === "y" || event.shiftKey) handlers.onRedo();
         else handlers.onUndo();
-      } else if (event.key === "Escape") choose(null);
+      } else if (event.key === "Escape") {
+        if (press?.move) endMove(null);
+        else choose(null);
+      }
     },
     { signal }
   );
@@ -605,6 +708,16 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     resize,
     restore,
     toggleWhole,
+    isDragging: () => dragged !== null,
+    chosenPicture() {
+      if (!picture) return null;
+      const same = [...doc.querySelectorAll<HTMLImageElement>("img[data-edit-img]")].filter((image) => markOf(image) === markOf(picture));
+      return { mark: markOf(picture), index: same.indexOf(picture) };
+    },
+    chooseAgain({ mark, index }) {
+      const same = [...doc.querySelectorAll<HTMLImageElement>("img[data-edit-img]")].filter((image) => markOf(image) === mark);
+      if (same[index] && same[index].dataset.editMissing !== "1") choose(same[index]);
+    },
     changePicture: () => picture && open(picture),
     paste,
     refresh,

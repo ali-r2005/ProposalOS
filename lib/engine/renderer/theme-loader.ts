@@ -1,4 +1,4 @@
-import { pictureSizeCss } from "@/lib/forms/text-size";
+import { PICTURE_SCRIPT, pictureCss } from "@/lib/forms/picture-place";
 import type { LoadedTemplate, RenderedSlide } from "@/lib/engine/types";
 
 /** Base href so components' relative `assets/...` URLs resolve to the API. */
@@ -44,7 +44,7 @@ export function wrapPresentation(
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
 <style>
 ${template.tokensCss}
-${template.inline ? `${pictureSizeCss(usedSizes(body))}\n` : ""}body { margin: 0; background: #333; overflow-x: hidden; }
+${template.inline ? `${pictureCss(body)}\n` : ""}body { margin: 0; background: #333; overflow-x: hidden; }
 
 /* Slides are authored at a fixed pixel size (--slide-w x --slide-h). On screen
    they are scaled down to fit the viewport width, so narrow screens never need
@@ -116,14 +116,9 @@ ${body}
   window.addEventListener('resize', fit);
   window.addEventListener('orientationchange', fit);
 })();
-</script>
+${template.inline ? PICTURE_SCRIPT : ""}</script>
 </body>
 </html>`;
-}
-
-/** The sizes given to the pictures of the slides (`data-picture-size`). */
-function usedSizes(html: string): number[] {
-  return [...new Set([...html.matchAll(/ data-picture-size="([\d.]+)"/g)].map(([, size]) => Number(size)))];
 }
 
 function escapeHtml(value: string): string {

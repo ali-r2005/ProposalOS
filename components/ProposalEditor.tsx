@@ -14,6 +14,7 @@ import type { FormValues } from "@/lib/forms/claude-request";
 import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { useUserSettings } from "@/components/useUserSettings";
 import { PictureDialog, PicturePickerProvider, type PicturePlace } from "@/components/PicturePicker";
+import { MOVES_KEY } from "@/lib/forms/picture-place";
 import { SIZES_KEY } from "@/lib/forms/text-size";
 import { pastedPicture } from "@/components/pastedPicture";
 import { IMAGES_KEY, slideStructure } from "@/lib/forms/slide-pictures";
@@ -82,8 +83,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const marks = useRef<SlideMarkEditing | null>(null);
   const [typing, setTyping] = useState<SlideTypingState | null>(null);
   const [picturePlace, setPicturePlace] = useState<PicturePlace | null>(null);
-  /** Why nothing happened after pasting; goes away by itself. */
-  const [pasteHint, setPasteHint] = useState<"edit.paste.choose" | "picture.paste.none" | null>(null);
+  /** Why nothing happened after pasting or dragging; goes away by itself. */
+  const [pasteHint, setPasteHint] = useState<"edit.paste.choose" | "picture.paste.none" | "picture.stuck" | null>(null);
   /** The slides drawn from values not saved yet; null: as saved. */
   const [draft, setDraft] = useState<string | null>(null);
   /** The structure of the values the slides on screen were drawn from. */
@@ -242,6 +243,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         return false;
       }
       lastSaved.current = saving;
+      while (marks.current?.isDragging()) await new Promise((done) => window.setTimeout(done, SAVE_CHECK_MS));
       drawn.current = structureRef.current(saving);
       reloadPreview(null);
       setStatus(dirty.current ? "pending" : "saved");
@@ -298,8 +300,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     const own = read(sourceRef.current, path);
     const list = path.slice(0, -1);
     const items = read(values, list);
-    /** The next picture there starts at the size of the design. */
-    const ownSize: SlideEdit = [[SIZES_KEY, path.map(encodeURIComponent).join("/")], undefined];
+    /** The next picture there starts at the place and size of the design. */
+    const ownPlace = [SIZES_KEY, MOVES_KEY].map((key): SlideEdit => [[key, path.map(encodeURIComponent).join("/")], undefined]);
     setPicturePlace({
       file,
       src: shown,
@@ -308,8 +310,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       remove: !current
         ? undefined
         : Array.isArray(items)
-          ? () => updateOnSlide([list, items.filter((_, index) => String(index) !== path[path.length - 1])], ownSize)
-          : () => updateOnSlide([path, ""], ownSize),
+          ? () => updateOnSlide([list, items.filter((_, index) => String(index) !== path[path.length - 1])], ...ownPlace)
+          : () => updateOnSlide([path, ""], ...ownPlace),
     });
   }
 
@@ -389,7 +391,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   function scheduleAutosave() {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      if (isEditingSlideText(iframeRef.current?.contentDocument)) scheduleAutosave();
+      if (isEditingSlideText(iframeRef.current?.contentDocument) || marks.current?.isDragging()) scheduleAutosave();
       else void save();
     }, settings.formAutosaveIntervalMs);
   }
@@ -429,6 +431,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   /** Makes the preview's slide text editable. Needs both the preview and the
    *  form loaded, which can finish in either order, so both call it. */
   function attachSlideEditing() {
+    const chosen = marks.current?.chosenPicture();
     stopSlideEditing.current?.();
     stopSlideEditing.current = undefined;
     marks.current = null;
@@ -447,6 +450,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           onReveal: revealField,
           onPicture: (picture) => changePicture(picture),
           onPaste: pasteOnSlide,
+          onStuck: () => setPasteHint("picture.stuck"),
           onUndo: () => travelRef.current("undo"),
           onRedo: () => travelRef.current("redo"),
           onTyping: setTyping,
@@ -455,6 +459,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         stopSlideEditing.current = editing.stop;
         // What changed while the slides were loading.
         editing.refresh();
+        if (chosen) editing.chooseAgain(chosen);
         return;
       }
       stopSlideEditing.current = enableSlideTextEditing(doc, latest.current, {
