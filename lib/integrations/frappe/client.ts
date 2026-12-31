@@ -16,6 +16,8 @@
 // A transient reset, timeout, 429 or 5xx is retried with exponential backoff;
 // a real 4xx (bad id, permission denied) is not, since retrying won't help.
 
+import { PICTURE_PREFIX, pictureFileName } from "../picture-name.ts";
+
 const DEFAULT_BASE_URL = "https://erp.tendenciaevents.com";
 const MAX_ATTEMPTS = 3;
 const BASE_DELAY_MS = 400;
@@ -118,4 +120,60 @@ export async function frappeGetDoc<T>(doctype: string, name: string, options?: F
     options
   );
   return body.data;
+}
+
+const PICTURE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+};
+const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * A public address for a picture of the CRM. Clients open the slides without a
+ * CRM login, and a private file shows them nothing: a public copy is made the
+ * first time, named after the picture so that it is found again afterwards. The
+ * original stays private. Returns "" when there is nothing to show.
+ */
+export async function publicPictureUrl(path: string | undefined, label: string): Promise<string> {
+  if (!path) return "";
+  if (!path.startsWith("/private/")) return frappeUrl(path);
+  const extension = /\.([a-z]+)$/i.exec(path)?.[1].toLowerCase() ?? "";
+  const type = PICTURE_TYPES[extension];
+  if (!type) return "";
+
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(path));
+  const unique = Buffer.from(digest).toString("hex").slice(0, 10);
+  const query = new URLSearchParams({
+    filters: JSON.stringify([
+      ["file_name", "like", `${PICTURE_PREFIX}%-${unique}.%`],
+      ["file_url", "like", "/files/%"],
+      ["is_private", "=", 0],
+    ]),
+    fields: JSON.stringify(["file_url"]),
+    limit_page_length: "1",
+  });
+  const known = await frappeGet<{ data: Array<{ file_url: string }> }>(`/api/resource/File?${query}`);
+  if (known.data[0]) return frappeUrl(known.data[0].file_url);
+
+  const signal = () => AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
+  const original = await fetch(frappeUrl(encodeURI(path)), { headers: frappeAuthHeaders(), signal: signal() });
+  if (!original.ok) throw new FrappeHttpError(`The picture could not be read (HTTP ${original.status})`, original.status);
+  const bytes = await original.arrayBuffer();
+  if (bytes.byteLength > MAX_PICTURE_BYTES) throw new FrappeHttpError("The picture is too big to copy");
+
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type }), pictureFileName(`logo ${label}`, unique, extension));
+  form.append("is_private", "0");
+  const copy = await fetch(frappeUrl("/api/method/upload_file"), {
+    method: "POST",
+    headers: frappeAuthHeaders(),
+    body: form,
+    signal: signal(),
+  });
+  if (!copy.ok) throw new FrappeHttpError(`The picture could not be copied (HTTP ${copy.status})`, copy.status);
+  const fileUrl = ((await copy.json()) as { message?: { file_url?: string } }).message?.file_url;
+  return fileUrl?.startsWith("/files/") ? frappeUrl(fileUrl) : "";
 }

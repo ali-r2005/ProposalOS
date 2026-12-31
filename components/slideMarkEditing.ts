@@ -1,5 +1,5 @@
 import { IMAGES_KEY } from "@/lib/forms/slide-pictures";
-import { MAX_SIZE, MIN_SIZE, SIZE_STEP, SIZES_KEY, sizeOf } from "@/lib/forms/text-size";
+import { nextSize, PICTURE_SIZES, SIZES_KEY, sizeOf, TEXT_SIZES } from "@/lib/forms/text-size";
 
 /**
  * Typing on the slides of a single-file template, on the Edit page.
@@ -9,15 +9,17 @@ import { MAX_SIZE, MIN_SIZE, SIZE_STEP, SIZES_KEY, sizeOf } from "@/lib/forms/te
  * as saved. One the template reshapes (a date written out) is changed in the
  * form instead: clicking it asks the editor to show its field.
  *
- * Pictures are marked with `data-edit-img` and changed in a window the editor
- * opens on a click.
+ * Pictures are marked with `data-edit-img`. A click selects one for the toolbar,
+ * which resizes it or opens the window that changes it; so does a double click.
+ * An empty place opens the window at once.
  *
  * The slides follow the values: whatever changes them (typing in the form, undo)
  * is shown at once, except what only the engine can draw, which waits for a save.
  */
 
-/** What the toolbar shows about the text being typed on. */
+/** What the toolbar shows about the text being typed on, or the picture chosen. */
 export interface SlideTypingState {
+  isPicture: boolean;
   /** `fixed`: the text can't be made bold, or its design already is. */
   bold: "on" | "off" | "fixed";
   /** 1 is the size of the design. */
@@ -32,6 +34,8 @@ export interface SlideMarkEditing {
   toggleBold: () => void;
   /** One step bigger (1) or smaller (-1). */
   resize: (direction: 1 | -1) => void;
+  /** Open the window for the chosen picture. */
+  changePicture: () => void;
   /** Back to the wording of the template, or of the record, and to the size of
    *  the design. */
   restore: () => void;
@@ -65,7 +69,7 @@ export interface SlideMarkHandlers {
   onPicture: (picture: SlidePicture) => void;
   onUndo: () => void;
   onRedo: () => void;
-  /** Null when no text is being typed on. */
+  /** Null when no text is being typed on and no picture is chosen. */
   onTyping: (state: SlideTypingState | null) => void;
 }
 
@@ -84,6 +88,7 @@ const style = (accent: string) => `
 [data-edit][contenteditable]:focus { outline: 2px solid ${accent}; }
 [data-edit][contenteditable]:empty::before { content: "…"; opacity: .5; }
 html[data-over-picture] * { cursor: pointer !important; }
+[data-edit-img][data-chosen] { outline: 6px solid ${accent} !important; outline-offset: -6px; }
 [data-edit-img][data-over] { outline: 6px solid ${accent}; outline-offset: -6px; }
 [data-edit][data-edit-reveal] { cursor: pointer; }
 [data-edit][data-edit-reveal]:hover { outline: 2px dotted color-mix(in srgb, ${accent} 45%, transparent); outline-offset: 4px; }
@@ -195,39 +200,67 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     return doc.queryCommandState("bold") ? "on" : "off";
   }
 
-  /** What "Original text" puts back; none when it is there already. */
-  function restoring({ mark, path }: SlideText): SlideEdit[] {
+  /** The picture chosen for the toolbar. */
+  let picture: HTMLImageElement | null = null;
+
+  function choose(image: HTMLImageElement | null): void {
+    if (image === picture) return;
+    picture?.removeAttribute("data-chosen");
+    picture = image;
+    picture?.setAttribute("data-chosen", "");
+    report();
+  }
+
+  /** What the toolbar works on. */
+  function chosen() {
+    const text = typedOn();
+    if (text) return { mark: text.mark, path: text.path, limits: TEXT_SIZES, isPicture: false };
+    if (!picture) return null;
+    return { mark: picture.dataset.editImg ?? "", path: pathOf(picture), limits: PICTURE_SIZES, isPicture: true };
+  }
+
+  const pathOf = (image: HTMLImageElement): string[] => (image.dataset.editImg ?? "").split("/").map(decodeURIComponent);
+  const open = (image: HTMLImageElement): void => handlers.onPicture({ path: pathOf(image), shown: image.currentSrc || image.src });
+
+  /** What "Original" puts back; none when it is there already. */
+  function restoring({ mark, path }: { mark: string; path: string[] }): SlideEdit[] {
     const edits: SlideEdit[] = [];
     const current = read(handlers.values(), path);
-    const own = path[0] === TEXTS_KEY ? undefined : handlers.source(path);
-    if (path[0] === TEXTS_KEY ? current !== undefined : isText(own) && own !== "" && own !== current) edits.push([path, own]);
-    if (sizeOf(handlers.values(), mark) !== 1) edits.push([[SIZES_KEY, mark], undefined]);
+    const ofTemplate = path[0] === TEXTS_KEY || path[0] === IMAGES_KEY;
+    const own = ofTemplate ? undefined : handlers.source(path);
+    if (ofTemplate ? current !== undefined : isText(own) && own !== "" && own !== current) edits.push([path, own]);
+    if (sizeOf(handlers.values(), mark, PICTURE_SIZES) !== 1) edits.push([[SIZES_KEY, mark], undefined]);
     return edits;
   }
 
   function report(): void {
-    const text = typedOn();
-    handlers.onTyping(
-      text ? { bold: boldState(), size: sizeOf(handlers.values(), text.mark), canRestore: restoring(text).length > 0 } : null
-    );
+    const target = chosen();
+    if (!target) return handlers.onTyping(null);
+    const { isPicture, limits, mark } = target;
+    handlers.onTyping({
+      isPicture,
+      bold: isPicture ? "fixed" : boldState(),
+      size: sizeOf(handlers.values(), mark, limits),
+      canRestore: restoring(target).length > 0,
+    });
   }
 
   function resize(direction: 1 | -1): void {
-    const text = typedOn();
-    if (!text) return;
-    text.commit();
-    const size = sizeOf(handlers.values(), text.mark);
-    const next = Math.round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, size + direction * SIZE_STEP)) * 10) / 10;
+    typedOn()?.commit();
+    const target = chosen();
+    if (!target) return;
+    const size = sizeOf(handlers.values(), target.mark, target.limits);
+    const next = nextSize(size, direction, target.limits);
     if (next === size) return;
-    handlers.onEdit([[SIZES_KEY, text.mark], next === 1 ? undefined : next]);
+    handlers.onEdit([[SIZES_KEY, target.mark], next === 1 ? undefined : next]);
     refresh(true);
   }
 
   function restore(): void {
-    const text = typedOn();
-    if (!text) return;
-    text.commit();
-    const edits = restoring(text);
+    typedOn()?.commit();
+    const target = chosen();
+    if (!target) return;
+    const edits = restoring(target);
     if (edits.length === 0) return;
     handlers.onEdit(...edits);
     refresh(true);
@@ -237,11 +270,15 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
    *  appears or goes, the slide changes too: the editor has it drawn again. */
   function showPicture(image: HTMLImageElement): boolean {
     if (image.dataset.editMissing === "1") return false;
-    const path = (image.dataset.editImg ?? "").split("/").map(decodeURIComponent);
+    const path = pathOf(image);
+    const size = sizeOf(handlers.values(), image.dataset.editImg ?? "", PICTURE_SIZES);
+    const isResized = Number(image.dataset.pictureSize ?? 1) !== size;
+    if (size === 1) delete image.dataset.pictureSize;
+    else image.dataset.pictureSize = String(size);
     const value = read(handlers.values(), path);
     const own = image.dataset.editFallback ?? (path[0] === IMAGES_KEY ? path[1] : undefined);
     const next = typeof value === "string" && value ? value : own;
-    if (next === undefined || image.getAttribute("src") === next) return false;
+    if (next === undefined || image.getAttribute("src") === next) return isResized;
     image.setAttribute("src", next);
     return true;
   }
@@ -385,7 +422,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
       return true;
     }
     function showSize(): boolean {
-      const size = sizeOf(handlers.values(), mark);
+      const size = sizeOf(handlers.values(), mark, TEXT_SIZES);
       const next = size === 1 ? "" : `${size}em`;
       if (element.style.fontSize === next) return false;
       element.style.fontSize = next;
@@ -399,6 +436,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     let before: unknown;
     on("focus", () => {
       before = read(handlers.values(), path);
+      choose(null);
       report();
     });
     // Links on slides would navigate away instead of placing the caret.
@@ -458,12 +496,27 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     "click",
     (event) => {
       const image = endsTyping ? null : pictureUnder(event);
+      choose(image?.dataset.editMissing === "1" ? null : image);
       if (!image) return;
       event.preventDefault();
       event.stopPropagation();
-      handlers.onPicture({ path: (image.dataset.editImg ?? "").split("/").map(decodeURIComponent), shown: image.currentSrc || image.src });
+      if (image.dataset.editMissing === "1") open(image);
     },
     { capture: true, signal }
+  );
+  doc.addEventListener("dblclick", () => picture && open(picture), { signal });
+  // Outside of a text, which has its own.
+  doc.addEventListener(
+    "keydown",
+    (event) => {
+      const shortcut = event.ctrlKey || event.metaKey ? event.key.toLowerCase() : "";
+      if (shortcut === "z" || shortcut === "y") {
+        event.preventDefault();
+        if (shortcut === "y" || event.shiftKey) handlers.onRedo();
+        else handlers.onUndo();
+      } else if (event.key === "Escape") choose(null);
+    },
+    { signal }
   );
   // To follow the caret, a browser also scrolls inside a slide, which cuts its
   // overflow: its content would slip.
@@ -483,10 +536,12 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     toggleBold,
     resize,
     restore,
+    changePicture: () => picture && open(picture),
     refresh,
     stop() {
       typedOn()?.commit();
       pointAt(null);
+      choose(null);
       stop.abort();
     },
   };

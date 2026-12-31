@@ -58,6 +58,7 @@ slides:
 - In the slides use only those names, never a colour itself, so that changing one line changes every slide. Need another shade? Add it to \`colors\`.
 - When the brand's font isn't a Google Font, use the closest one and tell the person.
 - Logo and pictures: https links (<img src="https://…">). Never invent a link. Ask the person for the logo's link, or write the brand's name as text.
+- The client's logo comes from the CRM: put { key: client-logo, label: Client logo, type: url, from: client-logo } on the cover, unless the person doesn't want it. Many clients have none yet, so show their name instead: {{#if [client-logo]}}<img src="{{[client-logo]}}" alt="" class="object-contain object-left" style="width: 360px; height: 140px;">{{else}}…{{/if}}. Logos come in any colour: place it on a light, plain background.
 - "Same brand as template X": copy \`brand\` from get_template_source.
 - A ready-made brand (listed below) also has pictures and ready-made slides. Use one only when the person wants that brand, with the variables listed there.
 

@@ -1,7 +1,7 @@
 import Handlebars from "handlebars";
 import { boldHtml } from "@/lib/engine/renderer/handlebars-engine";
 import type { BusinessContext, FormField, LoadedTemplate } from "@/lib/engine/types";
-import { SIZES_KEY, sizeOf } from "@/lib/forms/text-size";
+import { PICTURE_SIZES, SIZES_KEY, sizeOf, TEXT_SIZES } from "@/lib/forms/text-size";
 import { IMAGES_KEY } from "@/lib/forms/slide-pictures";
 import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
 
@@ -64,8 +64,14 @@ const decode = (segment: string): string => decodeURIComponent(segment);
  *  of the loop indexes. Put on the slides by the engine, not by templates. */
 Handlebars.registerHelper("textSize", (...args: unknown[]) => {
   const { data } = args.pop() as Handlebars.HelperOptions;
-  const size = sizeOf(data?.root as Record<string, unknown> | undefined, args.join(""));
+  const size = sizeOf(data?.root as Record<string, unknown> | undefined, args.join(""), TEXT_SIZES);
   return size === 1 ? "" : new Handlebars.SafeString(` style="font-size: ${size}em"`);
+});
+/** The same for a picture; the document's styles say what each size does. */
+Handlebars.registerHelper("pictureSize", (...args: unknown[]) => {
+  const { data } = args.pop() as Handlebars.HelperOptions;
+  const size = sizeOf(data?.root as Record<string, unknown> | undefined, args.join(""), PICTURE_SIZES);
+  return size === 1 ? "" : new Handlebars.SafeString(`data-picture-size="${size}" `);
 });
 const fragment = (source: string): hbs.AST.Statement[] => Handlebars.parse(source).body;
 const isPath = (node: hbs.AST.Node): node is hbs.AST.PathExpression => node.type === "PathExpression";
@@ -75,9 +81,9 @@ const indexAt = (level: number) => `\u0000${level}\u0000`;
 const writePath = (text: string, loops: number): string =>
   text.replace(/\u0000(\d+)\u0000/g, (_, level) => (level === "0" ? "{{@root.index}}" : `{{@${"../".repeat(loops - Number(level))}index}}`));
 
-/** The same path as arguments of `textSize`. */
-const sizeCall = (path: string, loops: number): string =>
-  `{{textSize ${path
+/** The same path as arguments of a size helper. */
+const sizeCall = (path: string, loops: number, helper = "textSize"): string =>
+  `{{${helper} ${path
     .split(/(\u0000\d+\u0000)/)
     .filter(Boolean)
     .map((piece) => (piece.startsWith("\u0000") ? writePath(piece, loops).slice(2, -2) : `"${piece}"`))
@@ -308,24 +314,29 @@ class SlideTexts {
       const [whole, space, quote, address, closed] = match;
       const after = match.index + whole.length;
       let mark: string;
+      let path: string;
       let shown = address;
       if (closed) {
         if (!address.trim()) continue;
         const change = this.images[address];
         if (change !== undefined) shown = Handlebars.escapeExpression(change);
+        path = scope.missing ?? `${encode(IMAGES_KEY)}/${encode(address)}`;
         mark =
           scope.missing !== undefined
-            ? `data-edit-img="${scope.missing}" data-edit-missing="1" `
-            : `data-edit-img="${encode(IMAGES_KEY)}/${encode(address)}"${change === undefined ? "" : ` data-edit-fallback="${address}"`} `;
+            ? `data-edit-img="${path}" data-edit-missing="1" `
+            : `data-edit-img="${path}"${change === undefined ? "" : ` data-edit-fallback="${address}"`} `;
       } else {
         const source = address === "" && after === html.length ? this.source(next, scope) : null;
         if (!source) continue;
         this.pictures.add(source.path);
-        mark = `data-edit-img="${source.path}"${source.fallback ? ` data-edit-fallback="${source.fallback}"` : ""} `;
+        path = source.path;
+        mark = `data-edit-img="${path}"${source.fallback ? ` data-edit-fallback="${source.fallback}"` : ""} `;
       }
-      if (!this.editable && shown === address) continue;
+      // What stands in for a missing picture isn't the one that was resized.
+      const size = (closed && scope.missing !== undefined) || !this.isResized(path) ? "" : sizeCall(path, scope.loops, "pictureSize");
+      if (!this.editable && shown === address && !size) continue;
       out.push(this.content(node, html.slice(done, match.index) + space));
-      if (this.editable) out.push(...fragment(writePath(mark, scope.loops)));
+      if (this.editable || size) out.push(...fragment((this.editable ? writePath(mark, scope.loops) : "") + size));
       out.push(this.content(node, `src=${quote}${shown}${closed}`));
       done = after;
     }

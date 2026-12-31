@@ -1,3 +1,4 @@
+import { pictureSizeCss } from "@/lib/forms/text-size";
 import type { LoadedTemplate, RenderedSlide } from "@/lib/engine/types";
 
 /** Base href so components' relative `assets/...` URLs resolve to the API. */
@@ -21,7 +22,7 @@ const SLIDE_HEIGHT = 1080;
  * components themselves, which stay pure Tailwind + CSS-variable markup.
  */
 export function wrapPresentation(
-  template: Pick<LoadedTemplate, "id" | "manifest" | "tokensCss">,
+  template: Pick<LoadedTemplate, "id" | "manifest" | "tokensCss" | "inline">,
   slides: RenderedSlide[],
   lang: string = template.manifest.lang
 ): string {
@@ -43,7 +44,7 @@ export function wrapPresentation(
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
 <style>
 ${template.tokensCss}
-body { margin: 0; background: #333; overflow-x: hidden; }
+${template.inline ? `${pictureSizeCss()}\n` : ""}body { margin: 0; background: #333; overflow-x: hidden; }
 
 /* Slides are authored at a fixed pixel size (--slide-w x --slide-h). On screen
    they are scaled down to fit the viewport width, so narrow screens never need

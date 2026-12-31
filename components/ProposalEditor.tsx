@@ -14,6 +14,7 @@ import type { FormValues } from "@/lib/forms/claude-request";
 import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { useUserSettings } from "@/components/useUserSettings";
 import { PictureDialog, PicturePickerProvider, type PicturePlace } from "@/components/PicturePicker";
+import { SIZES_KEY } from "@/lib/forms/text-size";
 import { IMAGES_KEY, slideStructure } from "@/lib/forms/slide-pictures";
 import SlideToolbar from "@/components/SlideToolbar";
 import { useHistory } from "@/components/useHistory";
@@ -276,6 +277,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     const own = read(sourceRef.current, path);
     const list = path.slice(0, -1);
     const items = read(values, list);
+    /** The next picture there starts at the size of the design. */
+    const ownSize: SlideEdit = [[SIZES_KEY, path.map(encodeURIComponent).join("/")], undefined];
     setPicturePlace({
       src: shown,
       set: (url) => updateOnSlide([path, url]),
@@ -283,8 +286,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       remove: !current
         ? undefined
         : Array.isArray(items)
-          ? () => updateOnSlide([list, items.filter((_, index) => String(index) !== path[path.length - 1])])
-          : () => updateOnSlide([path, ""]),
+          ? () => updateOnSlide([list, items.filter((_, index) => String(index) !== path[path.length - 1])], ownSize)
+          : () => updateOnSlide([path, ""], ownSize),
     });
   }
 
@@ -392,7 +395,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       if (form) {
         const editing = enableSlideMarkEditing(doc, {
           accent: accent || "currentColor",
-          hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal"), picture: t("picture.title") },
+          hints: { edit: t("edit.slideEdit"), reveal: t("edit.slideReveal"), picture: t("edit.slidePicture") },
           values: () => latest.current ?? {},
           source: (path) => read(sourceRef.current, path),
           onEdit: updateOnSlide,
@@ -542,6 +545,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
               onUndo={() => travel("undo")}
               onRedo={() => travel("redo")}
               onBold={() => marks.current?.toggleBold()}
+              onChangePicture={() => marks.current?.changePicture()}
               onResize={(direction) => marks.current?.resize(direction)}
               onRestore={() => marks.current?.restore()}
             />
