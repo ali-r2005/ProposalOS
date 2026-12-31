@@ -20,6 +20,7 @@ import { pastedPicture } from "@/components/pastedPicture";
 import { IMAGES_KEY, slideStructure } from "@/lib/forms/slide-pictures";
 import LeaveDialog from "@/components/LeaveDialog";
 import { useLeaveGuard } from "@/components/useLeaveGuard";
+import { updateSlides } from "@/components/updateSlides";
 import SlideToolbar from "@/components/SlideToolbar";
 import { useHistory } from "@/components/useHistory";
 import { enableSlideMarkEditing, read, writeAt, type SlideEdit, type SlideMarkEditing, type SlidePicture, type SlideTypingState } from "@/components/slideMarkEditing";
@@ -188,16 +189,57 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const structureRef = useRef<(values: Record<string, unknown>) => string | null>(() => null);
   structureRef.current = (values) => (form ? slideStructure(form.groups, values) : null);
 
-  /** Shows the slides again, as saved (null) or as drawn, at the same place. */
-  const reloadPreview = useCallback((html: string | null) => {
-    try {
-      previewScroll.current = iframeRef.current?.contentWindow?.scrollY ?? 0;
-    } catch {
-      previewScroll.current = 0;
-    }
-    setDraft(html);
-    setPreviewKey((k) => k + 1);
-  }, []);
+  /** Is the person in the middle of something on the slides? */
+  const isBusyOnSlides = useCallback(
+    () => isEditingSlideText(iframeRef.current?.contentDocument) || marks.current?.isDragging() === true,
+    []
+  );
+
+  const attachRef = useRef<(change?: () => void) => void>(() => {});
+  const showTimer = useRef<number | undefined>(undefined);
+
+  /** Shows newly drawn slides. Only what differs changes on screen: the preview
+   *  is loaded again, at the same place, only when that isn't possible. */
+  const showSlides = useCallback(
+    (html: string) => {
+      window.clearTimeout(showTimer.current);
+      if (isBusyOnSlides()) {
+        showTimer.current = window.setTimeout(() => showSlides(html), SAVE_CHECK_MS);
+        return;
+      }
+      try {
+        const doc = iframeRef.current?.contentDocument;
+        if (doc?.readyState === "complete") {
+          let isShown = false;
+          attachRef.current(() => (isShown = updateSlides(doc, html)));
+          if (isShown) return;
+        }
+        previewScroll.current = iframeRef.current?.contentWindow?.scrollY ?? 0;
+      } catch {
+        previewScroll.current = 0;
+      }
+      setDraft(html);
+      setPreviewKey((k) => k + 1);
+    },
+    [isBusyOnSlides]
+  );
+  useEffect(() => () => window.clearTimeout(showTimer.current), []);
+
+  /** After a save: what only the engine can draw, such as a date written out. */
+  const showSaved = useCallback(
+    async (saved: Record<string, unknown>) => {
+      try {
+        const { data } = await http.get<string>(`/api/proposals/${proposalId}/editable`, { responseType: "text" });
+        // Changed again meanwhile: those slides are already out of date.
+        if (latest.current !== saved) return;
+        drawn.current = structureRef.current(saved);
+        showSlides(data);
+      } catch {
+        // The slides show what was typed; the rest comes with the next save.
+      }
+    },
+    [proposalId, showSlides]
+  );
 
   // A photo where there was none, a day more or less: only the engine can draw
   // those, so it does, without saving.
@@ -209,7 +251,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         .post<{ html: string }>(`/api/proposals/${proposalId}/editable`, { context }, { signal: stop.signal })
         .then(({ data }) => {
           drawn.current = structureRef.current(context);
-          reloadPreview(data.html);
+          showSlides(data.html);
         })
         .catch(() => {
           // Still on the slides after the next save.
@@ -219,7 +261,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       window.clearTimeout(wait);
       stop.abort();
     };
-  }, [context, proposalId, reloadPreview]);
+  }, [context, proposalId, showSlides]);
 
   /** Saves the latest context; runs again afterwards if it changed meanwhile.
    *  False when nothing was saved. */
@@ -243,9 +285,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         return false;
       }
       lastSaved.current = saving;
-      while (marks.current?.isDragging()) await new Promise((done) => window.setTimeout(done, SAVE_CHECK_MS));
-      drawn.current = structureRef.current(saving);
-      reloadPreview(null);
+      void showSaved(saving);
       setStatus(dirty.current ? "pending" : "saved");
     } catch (err) {
       dirty.current = true;
@@ -259,7 +299,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     // wait for the Save button.
     if (dirty.current && autosaveRef.current) void save();
     return true;
-  }, [proposalId, reloadPreview]);
+  }, [proposalId, showSaved]);
 
   function updateKey(key: string, value: unknown) {
     updateValues({ [key]: value }, true, key);
@@ -391,7 +431,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   function scheduleAutosave() {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      if (isEditingSlideText(iframeRef.current?.contentDocument) || marks.current?.isDragging()) scheduleAutosave();
+      if (isBusyOnSlides()) scheduleAutosave();
       else void save();
     }, settings.formAutosaveIntervalMs);
   }
@@ -429,13 +469,15 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   }
 
   /** Makes the preview's slide text editable. Needs both the preview and the
-   *  form loaded, which can finish in either order, so both call it. */
-  function attachSlideEditing() {
+   *  form loaded, which can finish in either order, so both call it. `change`
+   *  runs while nothing is attached. */
+  function attachSlideEditing(change?: () => void) {
     const chosen = marks.current?.chosenPicture();
     stopSlideEditing.current?.();
     stopSlideEditing.current = undefined;
     marks.current = null;
     setTyping(null);
+    change?.();
     try {
       const doc = iframeRef.current?.contentDocument;
       if (!doc || doc.readyState !== "complete" || !latest.current) return;
@@ -472,6 +514,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
       // Preview not readable: no text editing on the slides.
     }
   }
+
+  attachRef.current = attachSlideEditing;
 
   /** On every preview load: keep the scroll position, make slide text editable. */
   function onPreviewLoad() {

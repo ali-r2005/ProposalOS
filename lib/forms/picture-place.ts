@@ -109,13 +109,13 @@ export const PICTURE_SCRIPT = `
     image.style.objectFit = 'none';
     image.style.objectPosition = '-99999px 0';
   }
-  var images = [].slice.call(document.querySelectorAll('img.object-cover'));
-  window.placePictures = function () { images.forEach(place); };
-  document.addEventListener('load', function (event) { if (images.indexOf(event.target) >= 0) place(event.target); }, true);
+  function pictures() { return [].slice.call(document.querySelectorAll('img.object-cover')); }
+  window.placePictures = function () { pictures().forEach(place); };
+  document.addEventListener('load', function (event) { if (event.target.matches && event.target.matches('img.object-cover')) place(event.target); }, true);
   // Also when the styles arrive, which give the pictures their size.
   if (window.ResizeObserver) {
     var watch = new ResizeObserver(function (entries) { entries.forEach(function (entry) { place(entry.target); }); });
-    images.forEach(function (image) { watch.observe(image); });
+    pictures().forEach(function (image) { watch.observe(image); });
   } else window.placePictures();
 })();
 `;

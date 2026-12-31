@@ -708,7 +708,7 @@ export function enableSlideMarkEditing(doc: Document, handlers: SlideMarkHandler
     resize,
     restore,
     toggleWhole,
-    isDragging: () => dragged !== null,
+    isDragging: () => dragged !== null || press !== null,
     chosenPicture() {
       if (!picture) return null;
       const same = [...doc.querySelectorAll<HTMLImageElement>("img[data-edit-img]")].filter((image) => markOf(image) === markOf(picture));
