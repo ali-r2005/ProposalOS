@@ -634,7 +634,6 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         <div className="flex items-center gap-3">
           <CopyForAi
             proposalId={proposalId}
-            name={proposalName.name}
             // The AI reads what is saved.
             onCopy={() => {
               marks.current?.commit();

@@ -68,7 +68,7 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
           >
             Edit proposal
           </Link>
-          <CopyForAi proposalId={proposalId} name={proposalName.name} />
+          <CopyForAi proposalId={proposalId} />
           {VISUAL_EDITOR_ENABLED && (
             <Link
               href={`/proposal/${proposalId}/design`}

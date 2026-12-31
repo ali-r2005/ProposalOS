@@ -6,8 +6,9 @@ import { useLocale } from "@/components/LocaleProvider";
 const SHOWN_MS = 6000;
 
 /** Copies a request that tells any AI app with the ProposalOS connector which
- *  proposal to change. */
-export default function CopyForAi({ proposalId, name, onCopy }: { proposalId: string; name: string; onCopy?: () => void }) {
+ *  proposal to change. Without its name: that is in the client's language, not
+ *  always the one of the request. */
+export default function CopyForAi({ proposalId, onCopy }: { proposalId: string; onCopy?: () => void }) {
   const { t } = useLocale();
   const [isCopied, setIsCopied] = useState(false);
 
@@ -18,7 +19,7 @@ export default function CopyForAi({ proposalId, name, onCopy }: { proposalId: st
   }, [isCopied]);
 
   async function copy() {
-    const request = t("ai.request", { name: name || proposalId, id: proposalId, link: `${window.location.origin}/proposal/${proposalId}` });
+    const request = t("ai.request", { id: proposalId, link: `${window.location.origin}/proposal/${proposalId}` });
     onCopy?.();
     try {
       await navigator.clipboard.writeText(request);
