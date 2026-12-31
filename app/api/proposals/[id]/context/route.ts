@@ -31,6 +31,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const forms = saved.map((group) => ({ ...group, fields: withPictureFields(group.fields, pictures) }));
     return NextResponse.json({
       context: proposal.context,
+      updatedAt: proposal.updatedAt,
       templateId: proposal.templateId,
       recompute: template.manifest.recomputeOnEdit === true,
       formKeys: forms.flatMap((group) => group.fields.map((field) => field.key)),
@@ -52,6 +53,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
  * routes pick it up immediately. Providers/AI are not re-run, so hand edits to
  * computed values survive — unless the template sets `recomputeOnEdit`, in
  * which case its sources run again on the edited values.
+ *
+ * `updatedAt` is the one the values were read with. When the proposal was saved
+ * since (another tab, an AI), nothing is written and the answer is a 409: the
+ * editor then reads it again and adds its own changes.
  */
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -63,10 +68,14 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Proposal not found" }, { status: 404 });
     }
 
-    const body = (await request.json()) as { context?: Record<string, unknown> };
+    const body = (await request.json()) as { context?: Record<string, unknown>; updatedAt?: string };
     if (!body.context || typeof body.context !== "object" || Array.isArray(body.context)) {
       return NextResponse.json({ error: "Body must be `{ context: {...} }`" }, { status: 400 });
     }
+
+    const changedMeanwhile = () =>
+      NextResponse.json({ success: false, changed: true, error: "The proposal was changed elsewhere" }, { status: 409 });
+    if (body.updatedAt !== undefined && body.updatedAt !== proposal.updatedAt.toISOString()) return changedMeanwhile();
 
     const template = await loadTemplate(proposal.templateId);
     // `lang`/`t` are engine-owned; never let an edited context smuggle them in.
@@ -75,9 +84,10 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       ? await buildContext(template, edited, proposal.lang ?? undefined)
       : edited;
     const { html, slides } = await renderFromContext(template, context, proposal.lang);
-    await updateProposal(id, html, context);
+    const updatedAt = await updateProposal(id, html, context, body.updatedAt === undefined ? undefined : proposal.updatedAt);
+    if (!updatedAt) return changedMeanwhile();
 
-    return NextResponse.json({ success: true, slides });
+    return NextResponse.json({ success: true, slides, updatedAt });
   } catch (error) {
     const { message, status } = toErrorResponse(error);
     return NextResponse.json({ success: false, error: message }, { status });

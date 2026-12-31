@@ -17,6 +17,7 @@ export interface StoredProposal {
   lang: string | null;
   html: string;
   context: BusinessContext;
+  updatedAt: Date;
 }
 
 export async function saveProposal(
@@ -97,7 +98,7 @@ export async function deleteProposal(proposalId: string): Promise<boolean> {
 export async function getProposal(proposalId: string): Promise<StoredProposal | undefined> {
   const [row] = await getDb().select().from(proposals).where(eq(proposals.id, proposalId)).limit(1);
   if (!row) return undefined;
-  return { templateId: row.templateId, lang: row.lang, html: row.html, context: row.context as BusinessContext };
+  return { templateId: row.templateId, lang: row.lang, html: row.html, context: row.context as BusinessContext, updatedAt: row.updatedAt };
 }
 
 /**
@@ -122,19 +123,28 @@ export async function getProposalMeta(
   return row;
 }
 
-/** Overwrite the html + context of an existing proposal (used by the editor). */
+/**
+ * Overwrite the html + context of an existing proposal. With `unchangedSince`
+ * (the `updatedAt` it was read with), nothing is written when somebody saved it
+ * in between. Returns when it was saved, or undefined when it was not.
+ */
 export async function updateProposal(
   proposalId: string,
   html: string,
-  context: BusinessContext
-): Promise<StoredProposal | undefined> {
+  context: BusinessContext,
+  unchangedSince?: Date
+): Promise<Date | undefined> {
+  const conditions = [eq(proposals.id, proposalId)];
+  // The database keeps microseconds, a Date milliseconds.
+  if (unchangedSince) {
+    conditions.push(sql`date_trunc('milliseconds', ${proposals.updatedAt}) = ${unchangedSince.toISOString()}::timestamptz`);
+  }
   const [row] = await getDb()
     .update(proposals)
     .set({ html, context, updatedAt: new Date() })
-    .where(eq(proposals.id, proposalId))
-    .returning();
-  if (!row) return undefined;
-  return { templateId: row.templateId, lang: row.lang, html: row.html, context: row.context as BusinessContext };
+    .where(and(...conditions))
+    .returning({ updatedAt: proposals.updatedAt });
+  return row?.updatedAt;
 }
 
 /**

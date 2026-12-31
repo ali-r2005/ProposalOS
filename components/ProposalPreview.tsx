@@ -6,6 +6,7 @@ import { VISUAL_EDITOR_ENABLED } from "@/lib/features";
 import { http, toErrorMessage } from "@/lib/utils/http";
 import { useEditableProposalName } from "@/components/useProposalName";
 import ProposalNameField from "@/components/ProposalNameField";
+import CopyForAi from "./CopyForAi";
 import ShareProposalModal from "./ShareProposalModal";
 import ProposalVersionsModal from "./ProposalVersionsModal";
 import ProposalSwitch from "./ProposalSwitch";
@@ -67,6 +68,7 @@ export default function ProposalPreview({ proposalId }: { proposalId: string }) 
           >
             Edit proposal
           </Link>
+          <CopyForAi proposalId={proposalId} name={proposalName.name} />
           {VISUAL_EDITOR_ENABLED && (
             <Link
               href={`/proposal/${proposalId}/design`}

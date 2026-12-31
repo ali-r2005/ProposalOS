@@ -173,7 +173,8 @@ templates/[id]/
 - Auth, two ways, both signed with `MCP_TOKEN_SECRET` (no fallback: unset = endpoint off; rotating it revokes everything):
   - **OAuth 2.1** for Claude custom connectors (`lib/mcp/oauth.ts`): discovery at `/.well-known/oauth-protected-resource[/api/mcp]` and `/.well-known/oauth-authorization-server` (rewrites in `next.config.js` → `app/api/oauth/metadata/*`), dynamic registration `POST /api/oauth/register`, approval page `/oauth/authorize` (login via `?next=`), `POST /api/oauth/token` (PKCE S256, rotating refresh tokens). **Stateless — no tables**: client ids, codes, refresh tokens and consent tickets are signed payloads, each kind with its own derived key.
   - **Personal tokens** from Settings → Connect Claude (`POST /api/admin/mcp-token`), 90 days, for Claude Code.
-- `update_proposal` re-renders from the template, which discards visual-editor edits, so it refuses value/language changes without `rebuild: true`.
+- `update_proposal` re-renders from the template, which discards visual-editor edits, so it refuses value/language changes without `rebuild: true`. Single-file templates keep everything done by hand (`handEditsAreKept`), so they need no `rebuild`.
+- Saving a proposal passes the `updatedAt` it was read with (`updateProposal(…, unchangedSince)`): the Edit page and an AI can work on the same proposal without erasing each other's changes.
 
 ## Templates Repo (Git Submodule)
 `templates/` is a git submodule pointing at the private repo `ali-r2005/proposalos-templates`. It is **not** tracked by this repo, which only stores a pointer to one templates commit.

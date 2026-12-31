@@ -21,6 +21,8 @@ import { IMAGES_KEY, slideStructure } from "@/lib/forms/slide-pictures";
 import LeaveDialog from "@/components/LeaveDialog";
 import { useLeaveGuard } from "@/components/useLeaveGuard";
 import { updateSlides } from "@/components/updateSlides";
+import CopyForAi from "@/components/CopyForAi";
+import { isSameValue, mergeChanges } from "@/lib/forms/merge-changes";
 import SlideToolbar from "@/components/SlideToolbar";
 import { useHistory } from "@/components/useHistory";
 import { enableSlideMarkEditing, read, writeAt, type SlideEdit, type SlideMarkEditing, type SlidePicture, type SlideTypingState } from "@/components/slideMarkEditing";
@@ -40,6 +42,10 @@ interface ProposalFormInfo {
 }
 /** Typing an address by hand should not draw the slides at every letter. */
 const REDRAW_DELAY_MS = 250;
+/** How often to look for changes made elsewhere (an AI, another tab). */
+const SYNC_MS = 4000;
+/** Times a save starts again because the proposal was changed elsewhere. */
+const SAVE_ATTEMPTS = 4;
 const SAVE_CHECK_MS = 100;
 const PASTE_HINT_MS = 6000;
 
@@ -84,8 +90,9 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const marks = useRef<SlideMarkEditing | null>(null);
   const [typing, setTyping] = useState<SlideTypingState | null>(null);
   const [picturePlace, setPicturePlace] = useState<PicturePlace | null>(null);
-  /** Why nothing happened after pasting or dragging; goes away by itself. */
-  const [pasteHint, setPasteHint] = useState<"edit.paste.choose" | "picture.paste.none" | "picture.stuck" | null>(null);
+  /** Why nothing happened after pasting or dragging, or why the slides changed;
+   *  goes away by itself. */
+  const [pasteHint, setPasteHint] = useState<"edit.paste.choose" | "picture.paste.none" | "picture.stuck" | "edit.changedElsewhere" | null>(null);
   /** The slides drawn from values not saved yet; null: as saved. */
   const [draft, setDraft] = useState<string | null>(null);
   /** The structure of the values the slides on screen were drawn from. */
@@ -93,6 +100,8 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
   const history = useHistory<Record<string, unknown>>();
   /** The values as last saved: going back to them leaves nothing to save. */
   const lastSaved = useRef<Record<string, unknown> | null>(null);
+  /** When the values of `lastSaved` were saved. */
+  const version = useRef<string | undefined>(undefined);
   const [panelWidth, setPanelWidth] = useState(PANEL_DEFAULT);
   const [resizing, setResizing] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -143,6 +152,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     http
       .get<{
         context?: Record<string, unknown>;
+        updatedAt?: string;
         templateId?: string;
         recompute?: boolean;
         formKeys?: string[];
@@ -156,6 +166,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           setContext(data.context);
           latest.current = data.context;
           lastSaved.current = data.context;
+          version.current = data.updatedAt;
           setRecompute(data.recompute === true);
           setFormKeys(data.formKeys ?? []);
           setForm(data.form ?? null);
@@ -263,21 +274,83 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
     };
   }, [context, proposalId, showSlides]);
 
+  /** Takes in what was saved elsewhere, and keeps what was changed here. */
+  const pullRef = useRef<(isSaving?: boolean) => Promise<void>>(async () => {});
+  pullRef.current = async (isSaving = false) => {
+    const before = version.current;
+    const { data } = await http.get<{ context: Record<string, unknown>; updatedAt: string; form?: ProposalFormInfo | null }>(
+      `/api/proposals/${proposalId}/context`
+    );
+    const [mine, base] = [latest.current, lastSaved.current];
+    // Saved from here meanwhile: this answer may be older.
+    if (!mine || !base || version.current !== before || (inFlight.current && !isSaving)) return;
+    const merged = mergeChanges(base, mine, data.context);
+    const isSaved = isSameValue(merged, data.context);
+    const isNew = !isSameValue(merged, mine);
+    const next = isNew ? merged : mine;
+    version.current = data.updatedAt;
+    lastSaved.current = isSaved ? next : data.context;
+    if (data.form) setForm(data.form);
+    if (isNew) {
+      // One step to undo, like any other change.
+      history.record(mine);
+      setPasteHint("edit.changedElsewhere");
+      replaceValues(next);
+    }
+    dirty.current = !isSaved;
+    setStatus(isSaved ? "saved" : "pending");
+    if (isNew && isSaved) void showSaved(next);
+  };
+
+  useEffect(() => {
+    let isLooking = false;
+    async function look() {
+      if (isLooking || document.hidden || inFlight.current || !version.current) return;
+      isLooking = true;
+      try {
+        const { data } = await http.get<{ proposal?: { updatedAt: string } }>(`/api/proposals/${proposalId}/meta`);
+        if (data.proposal && data.proposal.updatedAt !== version.current && !inFlight.current) await pullRef.current();
+      } catch {
+        // Looked for again in a moment; a save checks it too.
+      } finally {
+        isLooking = false;
+      }
+    }
+    const every = window.setInterval(() => void look(), SYNC_MS);
+    const now = () => void look();
+    window.addEventListener("focus", now);
+    document.addEventListener("visibilitychange", now);
+    return () => {
+      window.clearInterval(every);
+      window.removeEventListener("focus", now);
+      document.removeEventListener("visibilitychange", now);
+    };
+  }, [proposalId]);
+
   /** Saves the latest context; runs again afterwards if it changed meanwhile.
    *  False when nothing was saved. */
   const save = useCallback(async (): Promise<boolean> => {
     if (!latest.current || inFlight.current) return false;
     inFlight.current = true;
-    const saving = latest.current;
-    dirty.current = false;
     setStatus("saving");
     setError(null);
     try {
-      const { data } = await http.put<{ success?: boolean; error?: string }>(
-        `/api/proposals/${proposalId}/context`,
-        { context: saving },
-        { validateStatus: () => true }
-      );
+      let saving = latest.current;
+      const put = async () => {
+        saving = latest.current as Record<string, unknown>;
+        dirty.current = false;
+        const { data } = await http.put<{ success?: boolean; changed?: boolean; updatedAt?: string; error?: string }>(
+          `/api/proposals/${proposalId}/context`,
+          { context: saving, updatedAt: version.current },
+          { validateStatus: () => true }
+        );
+        return data;
+      };
+      let data = await put();
+      for (let attempt = 1; data.changed && attempt < SAVE_ATTEMPTS; attempt++) {
+        await pullRef.current(true);
+        data = await put();
+      }
       if (!data.success) {
         dirty.current = true;
         setStatus("error");
@@ -285,6 +358,7 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
         return false;
       }
       lastSaved.current = saving;
+      version.current = data.updatedAt;
       void showSaved(saving);
       setStatus(dirty.current ? "pending" : "saved");
     } catch (err) {
@@ -558,6 +632,15 @@ export default function ProposalEditor({ proposalId }: { proposalId: string }) {
           <ProposalNameField proposal={proposalName} />
         </div>
         <div className="flex items-center gap-3">
+          <CopyForAi
+            proposalId={proposalId}
+            name={proposalName.name}
+            // The AI reads what is saved.
+            onCopy={() => {
+              marks.current?.commit();
+              if (dirty.current) void save();
+            }}
+          />
           <Link
             href={`/proposal/${proposalId}`}
             className="rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-xs"

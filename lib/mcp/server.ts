@@ -12,6 +12,8 @@ import { validateFormInput } from "@/lib/forms/form-validator";
 import { loadPlugin, runPlugins } from "@/lib/plugins/plugin-loader";
 import { runProvider } from "@/lib/providers/provider-loader";
 import { slidePictures } from "@/lib/engine/renderer/slide-pictures";
+import { fixedTexts, withFixedTexts } from "@/lib/engine/simple/slide-text";
+import { EDITED_KEY, editedKeys } from "@/lib/forms/value-origin";
 import { sampleValues } from "@/lib/engine/simple/check";
 import {
   readTemplateSource,
@@ -49,7 +51,7 @@ import { toErrorResponse } from "@/lib/utils/error-handler";
 const SERVER_INSTRUCTIONS = `ProposalOS generates presentation proposals from templates.
 Typical flow: list_templates → get_template_form (learn the field keys) → optionally prefill_form (e.g. from a CRM record) → ask the user for missing required values → create_proposal.
 When get_template_form returns a "guide", it is the template team's instructions for Claude (questions to ask, how to write the creative fields): follow it.
-To change a proposal: get_proposal → update_proposal. Changing values re-renders the slides from the template, which discards layout changes made by hand on the slides, so tell the user before doing it.
+To change a proposal: get_proposal → update_proposal, on the same proposal. Unless get_proposal says handEditsAreKept: true, changing values discards layout changes made by hand on the slides, so tell the user before doing it.
 Values are keyed by the form field "key". Image fields take image URLs.
 prefill_form can also return "keep": the keys of values that are not form fields but link the proposal to the record it came from. Always pass those values to create_proposal, unchanged, with the others.
 Always give the user the links returned by create_proposal / update_proposal.
@@ -58,6 +60,8 @@ To make a new template or change one, call get_template_guide first and follow i
 const EMBEDDED_PREFIX = "[embedded file";
 const MAX_INLINE_STRING = 300;
 const SHARE_TTL_MAX_DAYS = 90;
+/** Times an update starts again because the proposal was saved meanwhile. */
+const UPDATE_ATTEMPTS = 4;
 /** Slides pictured in one preview_template call. */
 const PREVIEW_SLIDES_MAX = 6;
 
@@ -404,7 +408,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
     {
       title: "Get a proposal",
       description:
-        "Return a proposal's title, template, language, links and its current form values (keyed by field key). Set includeComputed to also see the values computed by the template (providers/AI).",
+        "Return a proposal's title, template, language, links, its current form values (keyed by field key) and, when they can be changed, the fixed texts of its slides (slideTexts). A proposal's id is also the last part of its link. Set includeComputed to also see the values computed by the template (providers/AI).",
       inputSchema: {
         proposalId: z.string(),
         includeComputed: z.boolean().optional(),
@@ -430,6 +434,8 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
           updatedAt: meta.updatedAt,
           links: links(origin, meta.id),
           values: compact(values),
+          handEditsAreKept: Boolean(template.inline),
+          ...(template.inline ? { slideTexts: fixedTexts(template, proposal.context, resolveLanguage(template.manifest, meta.lang)) } : {}),
           ...(includeComputed
             ? { computed: compact(Object.fromEntries(computed)) }
             : { computedKeys: computed.map(([k]) => k) }),
@@ -444,51 +450,76 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
       description: [
         "Change a proposal's title, language and/or values.",
         "A title-only change never touches the slides.",
-        "Changing values or the language re-renders every slide from the template, which DISCARDS layout changes made by hand on the slides: tell the user and get their OK, then pass rebuild: true.",
+        "When get_proposal says handEditsAreKept: true, just make the change: nothing done by hand is lost, and rebuild is not needed.",
+        "Otherwise, changing values or the language re-renders every slide from the template, which DISCARDS layout changes made by hand on the slides: tell the user and get their OK, then pass rebuild: true.",
+        "slideTexts rewords fixed texts of the slides (titles, labels) for this proposal only.",
         "mode \"rerender\" (default) applies the changes as they are and redraws the slides: AI-written text and other computed values are kept, including your own edits to them (computed keys from get_proposal with includeComputed). Use it for almost every change.",
         "mode \"regenerate\" re-runs the template's providers and AI (slower, costs an AI call, replaces AI text and any hand edits to it). Use it only when the user wants AI text rewritten or computed/fetched values recalculated from changed inputs. It is the default when the language changes, so AI text follows the new language, and for templates that recompute on edit (their slides are computed from the fields, with no AI text).",
       ].join(" "),
       inputSchema: {
         proposalId: z.string(),
         changes: valuesSchema.optional().describe("Only the keys to change; other values are kept."),
+        slideTexts: z
+          .record(z.string(), z.record(z.string(), z.string()))
+          .optional()
+          .describe("Fixed texts to reword, as { slide: { name: text } }, with the names given by get_proposal"),
         title: z.string().optional(),
         lang: z.string().optional(),
         mode: z.enum(["regenerate", "rerender"]).optional(),
-        rebuild: z.boolean().optional().describe("Must be true when changes or lang are given"),
+        rebuild: z.boolean().optional().describe("Must be true when changes or lang are given, unless handEditsAreKept is true"),
       },
       annotations: { destructiveHint: true, idempotentHint: false },
     },
-    ({ proposalId, changes, title, lang, mode, rebuild }) =>
+    ({ proposalId, changes, slideTexts, title, lang, mode, rebuild }) =>
       guarded(async () => {
-        const proposal = await getProposal(proposalId);
-        if (!proposal) return fail(`Proposal "${proposalId}" not found`);
-
         const hasChanges = !!changes && Object.keys(changes).length > 0;
-        const rerenders = hasChanges || lang !== undefined;
-        if (rerenders && rebuild !== true) {
-          return fail(
-            "Not changed. Changing values or the language rebuilds all slides and discards layout changes made by hand on the slides. Ask the user, then call again with rebuild: true."
-          );
-        }
+        const hasTexts = !!slideTexts && Object.keys(slideTexts).length > 0;
         if (hasChanges && containsMarker(changes)) {
           return fail(`A value starts with "${EMBEDDED_PREFIX}": that is a placeholder for an existing file, not a real value. Leave that key out to keep the file.`);
         }
 
-        const template = await loadTemplate(proposal.templateId);
         let slides: number | undefined;
-        const nextLang = lang !== undefined ? resolveLanguage(template.manifest, lang) : proposal.lang;
+        let nextLang: string | null = null;
+        let effectiveMode: "regenerate" | "rerender" = "rerender";
+        // Drawing takes a moment. When the proposal is saved in between (the
+        // Edit page is open), start again from what was saved.
+        for (let attempt = 1; ; attempt++) {
+          const proposal = await getProposal(proposalId);
+          if (!proposal) return fail(`Proposal "${proposalId}" not found`);
+          const template = await loadTemplate(proposal.templateId);
+          nextLang = lang !== undefined ? resolveLanguage(template.manifest, lang) : proposal.lang;
+          if (!hasChanges && !hasTexts && lang === undefined) break;
 
-        // Redraw by default. Regenerate when the language changes (so AI text
-        // follows it) and for templates whose slides are computed from the
-        // fields (manifest `recomputeOnEdit`).
-        const effectiveMode =
-          mode ?? (lang !== undefined || template.manifest.recomputeOnEdit ? "regenerate" : "rerender");
-        if (rerenders) {
-          const merged = withoutLanguage({ ...proposal.context, ...(changes ?? {}) });
+          if (!template.inline && rebuild !== true) {
+            return fail(
+              "Not changed. Changing values or the language rebuilds all slides and discards layout changes made by hand on the slides. Ask the user, then call again with rebuild: true."
+            );
+          }
+          const textLang = resolveLanguage(template.manifest, nextLang);
+          if (hasTexts) {
+            const known = template.inline ? fixedTexts(template, proposal.context, textLang) : {};
+            const unknown = Object.entries(slideTexts).flatMap(([slide, texts]) =>
+              Object.keys(texts).filter((key) => known[slide]?.[key] === undefined).map((key) => `${slide}.${key}`)
+            );
+            if (unknown.length > 0) return fail(`Not changed. No such slide text: ${unknown.join(", ")}. Use the names in slideTexts from get_proposal.`);
+          }
+
+          // Redraw by default. Regenerate when the language changes (so AI text
+          // follows it) and for templates whose slides are computed from the
+          // fields (manifest `recomputeOnEdit`).
+          effectiveMode = mode ?? (lang !== undefined || template.manifest.recomputeOnEdit ? "regenerate" : "rerender");
+          let merged = withoutLanguage({ ...proposal.context, ...(changes ?? {}) });
+          if (hasChanges && EDITED_KEY in merged) {
+            merged[EDITED_KEY] = editedKeys(merged).filter((key) => !(key in changes));
+          }
+          if (hasTexts) merged = withFixedTexts(merged, textLang, slideTexts);
           const context = effectiveMode === "regenerate" ? await buildContext(template, merged, nextLang ?? undefined) : merged;
           const rendered = await renderFromContext(template, context, nextLang);
-          await updateProposal(proposalId, rendered.html, context);
-          slides = rendered.slides;
+          if (await updateProposal(proposalId, rendered.html, context, proposal.updatedAt)) {
+            slides = rendered.slides;
+            break;
+          }
+          if (attempt === UPDATE_ATTEMPTS) return fail("Not changed: somebody keeps saving this proposal right now. Try again in a moment.");
         }
 
         const metaPatch: { title?: string | null; lang?: string | null } = {};
@@ -498,7 +529,7 @@ export function createMcpServer(origin: string, user: AuthUser): McpServer {
 
         return ok({
           proposalId,
-          updated: { values: hasChanges ? Object.keys(changes ?? {}) : [], title: title !== undefined, lang: lang !== undefined },
+          updated: { values: hasChanges ? Object.keys(changes ?? {}) : [], slideTexts: hasTexts, title: title !== undefined, lang: lang !== undefined },
           ...(slides !== undefined ? { slides, mode: effectiveMode } : {}),
           links: links(origin, proposalId),
         });

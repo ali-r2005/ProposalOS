@@ -4,7 +4,7 @@ import type { BusinessContext, FormField, LoadedTemplate } from "@/lib/engine/ty
 import { MOVES_KEY, placementAttributes, placementOf } from "@/lib/forms/picture-place";
 import { SIZES_KEY, sizeOf, TEXT_SIZES } from "@/lib/forms/text-size";
 import { IMAGES_KEY } from "@/lib/forms/slide-pictures";
-import { I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
+import { dictionaryFor, I18N_KEY, LANG_KEY } from "@/lib/engine/i18n/language";
 
 /**
  * The texts of a single-file template's slides, made editable.
@@ -454,6 +454,24 @@ function textValues(value: unknown): Record<string, string> {
 function changedTexts(data: BusinessContext, lang: string, slide: string): Record<string, string> {
   const all = data[TEXTS_KEY] as Record<string, Record<string, Record<string, unknown>>> | undefined;
   return textValues(all?.[lang]?.[slide]);
+}
+
+/** The fixed texts of every slide (titles, labels), as this proposal words them. */
+export function fixedTexts(template: LoadedTemplate, data: BusinessContext, lang: string): Record<string, Record<string, string>> {
+  const slides = Object.entries(dictionaryFor(template, lang)).map(([slide, texts]) => {
+    const own = textValues(texts);
+    const changed = Object.entries(changedTexts(data, lang, slide)).filter(([key]) => key in own);
+    return [slide, { ...own, ...Object.fromEntries(changed) }] as const;
+  });
+  return Object.fromEntries(slides.filter(([, texts]) => Object.keys(texts).length > 0));
+}
+
+/** `data` with some of those texts reworded, for this proposal only. */
+export function withFixedTexts(data: BusinessContext, lang: string, texts: Record<string, Record<string, string>>): BusinessContext {
+  const all = (data[TEXTS_KEY] ?? {}) as Record<string, Record<string, Record<string, unknown>>>;
+  const slides = { ...all[lang] };
+  for (const [slide, changes] of Object.entries(texts)) slides[slide] = { ...slides[slide], ...changes };
+  return { ...data, [TEXTS_KEY]: { ...all, [lang]: slides } };
 }
 
 /**
